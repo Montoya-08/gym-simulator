@@ -1,0 +1,21 @@
+﻿[package]
+name = "real_gym_simulator_3d"
+version = "0.1.0"
+edition = "2021"
+description = "REAL GYM SIMULATOR 3D - simulador 3D de gimnasio (Fase 1)"
+authors = ["Gym Simulator Team"]
+
+[dependencies]
+bevy = { version = "0.14.2", default-features = true }
+
+# Optimizacion ligera en debug para que Bevy sea jugable durante desarrollo.
+[profile.dev]
+opt-level = 1
+
+# Optimizacion alta para dependencias (incluido Bevy) en debug.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
