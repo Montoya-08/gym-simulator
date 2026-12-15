@@ -681,6 +681,7 @@ pub fn spawn_floor_scale(
 }
 
 /// Discos de barra redondeados con tapa amarilla (como en `istockphoto`).
+#[allow(dead_code)]
 pub fn child_round_barbell_plates(
     child: &mut ChildBuilder,
     meshes: &mut ResMut<Assets<Mesh>>,

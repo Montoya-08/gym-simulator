@@ -16,8 +16,7 @@ use super::interaction::{
 };
 use super::materials::GymMaterials;
 use super::primitives::{
-    child_box, child_box_rotated, child_cylinder, child_hex_dumbbell, child_round_barbell_plates,
-    frame, machine_root,
+    child_box, child_box_rotated, child_cylinder, child_hex_dumbbell, frame, machine_root,
 };
 use crate::game::character::CharacterPose;
 
@@ -143,7 +142,6 @@ fn spawn_chest_zone(
             ))
             .with_children(|b| {
                 child_cylinder(b, meshes, &mats.chrome, "BenchBar", Vec3::ZERO, 0.036, 1.95, 'x');
-                child_round_barbell_plates(b, meshes, mats, 0.0, 0.0, 0.76, "Bench");
             })
             .id();
     });
@@ -1355,7 +1353,6 @@ fn spawn_extended_machine_zone(
             ))
             .with_children(|bar| {
                 child_cylinder(bar, meshes, &mats.chrome, "SmithBar", Vec3::ZERO, 0.040, 2.05, 'x');
-                child_round_barbell_plates(bar, meshes, mats, 0.0, 0.0, 0.82, "Smith");
             })
             .id();
         for x in [-0.72_f32, 0.72] {
@@ -1831,7 +1828,6 @@ fn spawn_free_weights_zone(
             ))
             .with_children(|b| {
                 child_cylinder(b, meshes, &mats.chrome, "SquatBar", Vec3::ZERO, 0.040, 2.35, 'x');
-                child_round_barbell_plates(b, meshes, mats, 0.0, 0.0, 0.96, "Squat");
             })
             .id();
     });

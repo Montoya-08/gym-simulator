@@ -5,10 +5,11 @@
 //! y animación sincronizada de las piezas móviles de la máquina), y pulsar `E`
 //! de nuevo para bajar a un punto seguro en el pasillo.
 
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 use bevy::prelude::*;
 
+use super::materials::GymMaterials;
 use crate::game::UiFont;
 use crate::game::character::{CharacterPose, CharacterSelection};
 use crate::game::player::Player;
@@ -45,6 +46,20 @@ pub struct MachineSpec {
     /// Progreso normalizado permitido por la máquina [mínimo, máximo].
     pub movement_limits: Vec2,
     pub load_range_kg: Vec2,
+    pub load_system: MachineLoadSystem,
+    pub load_step_kg: f32,
+    /// Multiplicador mecánico entre la carga indicada y la resistencia efectiva.
+    pub resistance_factor: f32,
+    pub default_load_kg: f32,
+}
+
+/// Sistema físico de carga de una estación.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MachineLoadSystem {
+    PlateLoaded,
+    SelectorStack,
+    Dumbbells,
+    Bodyweight,
 }
 
 /// Punto de agarre etiquetado dentro de la jerarquía de una máquina.
@@ -60,8 +75,10 @@ pub struct MachineGripPoint {
 #[derive(Component, Clone, Debug, Default)]
 pub struct MachineLoadout {
     pub selected_load_kg: f32,
+    pub confirmed_load_kg: f32,
     pub applied_force: f32,
     pub repetitions: u32,
+    pub confirmed: bool,
 }
 
 impl MachineSpec {
@@ -259,6 +276,56 @@ impl MachineSpec {
             ),
         };
 
+        let load_system = match pose {
+            CharacterPose::TreadmillRun
+            | CharacterPose::StationaryBike
+            | CharacterPose::Elliptical
+            | CharacterPose::StairClimber => MachineLoadSystem::Bodyweight,
+            CharacterPose::BenchPress
+            | CharacterPose::HackSquat
+            | CharacterPose::SmithSquat
+            | CharacterPose::SquatRack => MachineLoadSystem::PlateLoaded,
+            CharacterPose::DumbbellSquat
+            | CharacterPose::DumbbellCurl
+            | CharacterPose::DumbbellPress => MachineLoadSystem::Dumbbells,
+            _ => MachineLoadSystem::SelectorStack,
+        };
+        let load_step_kg = match pose {
+            CharacterPose::BenchPress
+            | CharacterPose::HackSquat
+            | CharacterPose::SmithSquat
+            | CharacterPose::SquatRack
+            | CharacterPose::DumbbellSquat
+            | CharacterPose::DumbbellCurl
+            | CharacterPose::DumbbellPress => 2.5,
+            CharacterPose::LegPress => 10.0,
+            CharacterPose::TreadmillRun
+            | CharacterPose::StationaryBike
+            | CharacterPose::Elliptical
+            | CharacterPose::StairClimber => 0.0,
+            _ => 5.0,
+        };
+        let resistance_factor = match pose {
+            CharacterPose::LegPress => 0.65,
+            CharacterPose::HackSquat => 0.80,
+            CharacterPose::HipAdduction => 0.70,
+            CharacterPose::HamstringCurl => 0.80,
+            CharacterPose::TreadmillRun
+            | CharacterPose::StationaryBike
+            | CharacterPose::Elliptical
+            | CharacterPose::StairClimber => 0.0,
+            CharacterPose::LatPulldown
+            | CharacterPose::SeatedRow
+            | CharacterPose::TricepPushdown => 0.75,
+            _ => 1.0,
+        };
+        let default_load_kg = if load_step_kg > 0.0 {
+            let initial = (load_range_kg.x + load_step_kg * 2.0).min(load_range_kg.y);
+            snap_load_to_step(initial, load_range_kg, load_step_kg)
+        } else {
+            0.0
+        };
+
         Self {
             category,
             description,
@@ -266,7 +333,100 @@ impl MachineSpec {
             grip_points,
             movement_limits,
             load_range_kg,
+            load_system,
+            load_step_kg,
+            resistance_factor,
+            default_load_kg,
         }
+    }
+
+    pub fn resistance_kg(&self, load_kg: f32) -> f32 {
+        load_kg * self.resistance_factor
+    }
+
+    pub fn resistance_newtons(&self, load_kg: f32) -> f32 {
+        self.resistance_kg(load_kg) * 9.81
+    }
+
+    /// Número de elementos visuales necesarios para representar la carga sin
+    /// llenar la máquina con una cantidad irreal de discos.
+    pub fn visual_unit_kg(&self) -> f32 {
+        if self.load_step_kg <= 0.0 || self.load_range_kg.y <= 0.0 {
+            return 0.0;
+        }
+        let target = self.load_range_kg.y / 12.0;
+        (target / self.load_step_kg).ceil() * self.load_step_kg
+    }
+
+    pub fn visual_capacity(&self) -> usize {
+        let unit = self.visual_unit_kg();
+        if unit <= 0.0 {
+            0
+        } else {
+            ((self.load_range_kg.y / unit).ceil() as usize).clamp(1, 16)
+        }
+    }
+
+    /// Opciones compactas que se presentan como selección manual en la UI.
+    /// Siempre respeta el paso físico de la máquina e incluye la carga máxima.
+    pub fn selectable_loads(&self) -> Vec<f32> {
+        if self.load_range_kg.y <= 0.0 || self.load_step_kg <= 0.0 {
+            return vec![0.0];
+        }
+        let option_step = self.load_step_kg * 2.0;
+        let count = ((self.load_range_kg.y - self.load_range_kg.x) / option_step)
+            .floor()
+            .max(0.0) as usize;
+        let mut options = Vec::new();
+        for index in 0..=count.min(11) {
+            options.push(
+                (self.load_range_kg.x + index as f32 * option_step)
+                    .min(self.load_range_kg.y),
+            );
+        }
+        if options
+            .last()
+            .is_none_or(|last| (*last - self.load_range_kg.y).abs() > 0.01)
+        {
+            options.push(self.load_range_kg.y);
+        }
+        options
+    }
+}
+
+fn snap_load_to_step(value: f32, range: Vec2, step: f32) -> f32 {
+    if step <= 0.0 {
+        return range.x;
+    }
+    let steps = ((value - range.x) / step).round().max(0.0);
+    (range.x + steps * step).clamp(range.x, range.y)
+}
+
+impl MachineLoadout {
+    pub fn from_spec(spec: &MachineSpec) -> Self {
+        Self {
+            selected_load_kg: spec.default_load_kg,
+            confirmed_load_kg: 0.0,
+            applied_force: 0.0,
+            repetitions: 0,
+            confirmed: false,
+        }
+    }
+
+    pub fn select_load(&mut self, spec: &MachineSpec, load_kg: f32) {
+        if spec.load_step_kg <= 0.0 {
+            return;
+        }
+        self.selected_load_kg =
+            snap_load_to_step(load_kg, spec.load_range_kg, spec.load_step_kg);
+        self.confirmed = false;
+        self.applied_force = 0.0;
+    }
+
+    pub fn confirm(&mut self, spec: &MachineSpec) {
+        self.confirmed_load_kg = self.selected_load_kg;
+        self.applied_force = spec.resistance_newtons(self.confirmed_load_kg);
+        self.confirmed = true;
     }
 }
 
@@ -300,6 +460,24 @@ pub struct MachineAnimatedPart {
     pub progress_limits: Vec2,
 }
 
+/// Elemento visual que representa discos, cabezas de mancuerna o el selector.
+#[derive(Component)]
+pub struct MachineWeightVisual {
+    pub machine: Entity,
+    pub kind: MachineWeightVisualKind,
+}
+
+/// Carga física seleccionable directamente desde la vista ampliada.
+#[derive(Clone, Copy, Debug)]
+pub enum MachineWeightVisualKind {
+    Plate { unit_kg: f32, index: usize },
+    Dumbbell { unit_kg: f32, index: usize },
+    Selector {
+        base_translation: Vec3,
+        travel: f32,
+    },
+}
+
 /// Estado de interacción actual del jugador.
 #[derive(Resource, Default)]
 pub struct MachineInteraction {
@@ -307,6 +485,8 @@ pub struct MachineInteraction {
     pub nearby: Option<Entity>,
     /// Estación seleccionada por proximidad o con `Tab`.
     pub selected: Option<Entity>,
+    /// Estación que está en modo de preparación de carga.
+    pub configuring: Option<Entity>,
     /// Máquina que el jugador está usando actualmente (None si no usa ninguna).
     pub using: Option<Entity>,
     /// Pose del ejercicio activo.
@@ -323,6 +503,19 @@ pub struct InteractionPrompt;
 #[derive(Component)]
 pub struct MachineInfoPanel;
 
+/// Panel de selección manual de cargas.
+#[derive(Component)]
+pub struct WeightPickerPanel {
+    pub machine: Entity,
+}
+
+/// Botón de una carga válida para la máquina seleccionada.
+#[derive(Component)]
+pub struct WeightOptionButton {
+    pub machine: Entity,
+    pub load_kg: f32,
+}
+
 /// Plugin de interacción con máquinas.
 pub struct InteractionPlugin;
 
@@ -334,6 +527,10 @@ impl Plugin for InteractionPlugin {
                 ensure_machine_specs,
                 detect_nearby_interaction_points,
                 cycle_machine_selection,
+                update_weight_picker,
+                handle_weight_option_click,
+                update_weight_picker_buttons,
+                update_machine_weight_visuals,
                 update_interaction_prompt,
                 update_machine_info_panel,
                 handle_machine_interaction,
@@ -348,6 +545,8 @@ impl Plugin for InteractionPlugin {
 /// componentes de interacción ni sus modelos ya construidos.
 fn ensure_machine_specs(
     mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mats: Res<GymMaterials>,
     points_q: Query<(Entity, &InteractionPoint, Option<&MachineSpec>)>,
 ) {
     for (entity, point, spec) in &points_q {
@@ -356,7 +555,10 @@ fn ensure_machine_specs(
             let grip_points = machine_spec.grip_points.clone();
             commands
                 .entity(entity)
-                .insert((machine_spec, MachineLoadout::default()))
+                .insert((
+                    machine_spec.clone(),
+                    MachineLoadout::from_spec(&machine_spec),
+                ))
                 .with_children(|children| {
                     for (index, position) in grip_points.into_iter().enumerate() {
                         children.spawn((
@@ -372,6 +574,174 @@ fn ensure_machine_specs(
                         ));
                     }
                 });
+            spawn_machine_weight_visuals(
+                &mut commands,
+                &mut meshes,
+                &mats,
+                entity,
+                point.pose,
+                &machine_spec,
+            );
+        }
+    }
+}
+
+fn load_visual_anchor(pose: CharacterPose) -> Vec3 {
+    match pose {
+        CharacterPose::BenchPress => Vec3::new(0.0, 1.02, -0.32),
+        CharacterPose::HackSquat => Vec3::new(0.0, 1.36, 0.36),
+        CharacterPose::SmithSquat => Vec3::new(0.0, 1.48, 0.0),
+        CharacterPose::SquatRack => Vec3::new(0.0, 1.42, 0.0),
+        CharacterPose::DumbbellSquat => Vec3::new(0.0, 0.84, 0.0),
+        CharacterPose::DumbbellCurl => Vec3::new(0.0, 0.86, 0.0),
+        CharacterPose::DumbbellPress => Vec3::new(0.0, 0.65, 0.0),
+        CharacterPose::LatPulldown => Vec3::new(0.0, 0.60, -0.54),
+        CharacterPose::SeatedRow => Vec3::new(0.0, 0.50, -0.66),
+        CharacterPose::ChestPress => Vec3::new(0.0, 0.62, -0.56),
+        CharacterPose::ShoulderPress => Vec3::new(0.0, 0.60, -0.54),
+        CharacterPose::LateralRaise => Vec3::new(0.0, 0.50, -0.52),
+        CharacterPose::BicepCurl => Vec3::new(0.0, 0.48, -0.54),
+        CharacterPose::TricepPushdown => Vec3::new(0.0, 0.60, -0.44),
+        CharacterPose::LegPress => Vec3::new(0.0, 0.60, -0.92),
+        CharacterPose::LegExtension => Vec3::new(0.0, 0.52, -0.62),
+        CharacterPose::TreadmillRun => Vec3::new(0.0, 0.28, 0.20),
+        CharacterPose::StationaryBike => Vec3::new(0.0, 0.96, 0.25),
+        CharacterPose::Elliptical => Vec3::new(0.0, 0.88, 0.0),
+        CharacterPose::StairClimber => Vec3::new(0.0, 1.20, -0.16),
+        CharacterPose::HipAdduction | CharacterPose::HamstringCurl => {
+            Vec3::new(0.0, 0.50, -0.52)
+        }
+        _ => Vec3::ZERO,
+    }
+}
+
+fn plate_motion(pose: CharacterPose) -> MachineMotionKind {
+    match pose {
+        CharacterPose::BenchPress => MachineMotionKind::Translate(Vec3::new(0.0, 0.34, 0.0)),
+        CharacterPose::HackSquat => MachineMotionKind::Translate(Vec3::new(0.0, -0.42, 0.18)),
+        CharacterPose::SmithSquat => MachineMotionKind::Translate(Vec3::new(0.0, -0.42, 0.0)),
+        CharacterPose::SquatRack => MachineMotionKind::Translate(Vec3::new(0.0, -0.34, -0.05)),
+        _ => MachineMotionKind::Translate(Vec3::ZERO),
+    }
+}
+
+fn spawn_machine_weight_visuals(
+    commands: &mut Commands,
+    meshes: &mut ResMut<Assets<Mesh>>,
+    mats: &GymMaterials,
+    machine: Entity,
+    pose: CharacterPose,
+    spec: &MachineSpec,
+) {
+    let anchor = load_visual_anchor(pose);
+    match spec.load_system {
+        MachineLoadSystem::Bodyweight => {}
+        MachineLoadSystem::SelectorStack => {
+            commands.entity(machine).with_children(|children| {
+                children.spawn((
+                    MachineWeightVisual {
+                        machine,
+                        kind: MachineWeightVisualKind::Selector {
+                            base_translation: anchor,
+                            travel: 0.72,
+                        },
+                    },
+                    Name::new("WeightSelector"),
+                    PbrBundle {
+                        mesh: meshes.add(Cuboid::new(0.18, 0.08, 0.10)),
+                        material: mats.yellow.clone(),
+                        transform: Transform::from_translation(anchor),
+                        ..default()
+                    },
+                ));
+            });
+        }
+        MachineLoadSystem::PlateLoaded => {
+            let unit_kg = spec.visual_unit_kg();
+            let capacity = spec.visual_capacity();
+            let disc_mesh = meshes.add(Cylinder::new(0.22, 0.065));
+            commands.entity(machine).with_children(|children| {
+                children
+                    .spawn((
+                        Name::new("SelectedPlateAssembly"),
+                        MachineAnimatedPart {
+                            machine,
+                            base_translation: anchor,
+                            base_rotation: Quat::IDENTITY,
+                            kind: plate_motion(pose),
+                            progress_limits: Vec2::new(0.0, 1.0),
+                        },
+                        SpatialBundle {
+                            transform: Transform::from_translation(anchor),
+                            ..default()
+                        },
+                    ))
+                    .with_children(|plates| {
+                        for side in [-1.0_f32, 1.0] {
+                            for index in 0..capacity {
+                                plates.spawn((
+                                    MachineWeightVisual {
+                                        machine,
+                                        kind: MachineWeightVisualKind::Plate { unit_kg, index },
+                                    },
+                                    Name::new(format!("SelectedPlate{side}{index}")),
+                                    PbrBundle {
+                                        mesh: disc_mesh.clone(),
+                                        material: mats.rubber.clone(),
+                                        transform: Transform::from_translation(Vec3::new(
+                                            side * (0.76 + index as f32 * 0.075),
+                                            0.0,
+                                            0.0,
+                                        ))
+                                        .with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
+                                        visibility: Visibility::Hidden,
+                                        ..default()
+                                    },
+                                ));
+                            }
+                        }
+                    });
+            });
+        }
+        MachineLoadSystem::Dumbbells => {
+            let unit_kg = spec.visual_unit_kg();
+            let capacity = spec.visual_capacity();
+            let head_mesh = meshes.add(Cylinder::new(0.10, 0.12));
+            commands.entity(machine).with_children(|children| {
+                children
+                    .spawn((
+                        Name::new("SelectedDumbbellAssembly"),
+                        SpatialBundle {
+                            transform: Transform::from_translation(anchor),
+                            ..default()
+                        },
+                    ))
+                    .with_children(|heads| {
+                        for side in [-1.0_f32, 1.0] {
+                            for index in 0..capacity {
+                                heads.spawn((
+                                    MachineWeightVisual {
+                                        machine,
+                                        kind: MachineWeightVisualKind::Dumbbell { unit_kg, index },
+                                    },
+                                    Name::new(format!("SelectedDumbbell{side}{index}")),
+                                    PbrBundle {
+                                        mesh: head_mesh.clone(),
+                                        material: mats.black.clone(),
+                                        transform: Transform::from_translation(Vec3::new(
+                                            side * (0.18 + index as f32 * 0.045),
+                                            0.0,
+                                            0.0,
+                                        ))
+                                        .with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
+                                        visibility: Visibility::Hidden,
+                                        ..default()
+                                    },
+                                ));
+                            }
+                        }
+                    });
+            });
         }
     }
 }
@@ -412,6 +782,16 @@ fn detect_nearby_interaction_points(
     if !selected_is_valid {
         interaction.selected = interaction.nearby;
     }
+
+    let configuring_is_valid = interaction.configuring.is_some_and(|configuring| {
+        points_q
+            .get(configuring)
+            .map(|(_, transform, point)| player_pos.distance(transform.translation) <= point.radius)
+            .unwrap_or(false)
+    });
+    if !configuring_is_valid {
+        interaction.configuring = None;
+    }
 }
 
 /// Permite recorrer las máquinas cercanas sin perder la selección por
@@ -422,7 +802,10 @@ fn cycle_machine_selection(
     player_q: Query<&Transform, (With<Player>, Without<InteractionPoint>)>,
     points_q: Query<(Entity, &Transform, &InteractionPoint), Without<Player>>,
 ) {
-    if !keys.just_pressed(KeyCode::Tab) || interaction.using.is_some() {
+    if !keys.just_pressed(KeyCode::Tab)
+        || interaction.using.is_some()
+        || interaction.configuring.is_some()
+    {
         return;
     }
     let Ok(player_transform) = player_q.get_single() else {
@@ -449,6 +832,186 @@ fn cycle_machine_selection(
 }
 
 /// Muestra u oculta el prompt de interacción con fuente compatible con tildes (`á`).
+fn update_weight_picker(
+    mut commands: Commands,
+    ui_font: Res<UiFont>,
+    interaction: Res<MachineInteraction>,
+    specs_q: Query<&MachineSpec>,
+    mut panel_q: Query<(Entity, &WeightPickerPanel, &mut Visibility)>,
+) {
+    let Some(machine) = interaction.configuring else {
+        for (_, _, mut visibility) in &mut panel_q {
+            *visibility = Visibility::Hidden;
+        }
+        return;
+    };
+    let Ok(spec) = specs_q.get(machine) else {
+        return;
+    };
+
+    if let Ok((panel_entity, panel, mut visibility)) = panel_q.get_single_mut() {
+        if panel.machine != machine {
+            commands.entity(panel_entity).despawn_recursive();
+            return;
+        }
+        *visibility = Visibility::Inherited;
+        return;
+    }
+
+    let options = spec.selectable_loads();
+    let font = ui_font.0.clone();
+    commands
+        .spawn((
+            WeightPickerPanel { machine },
+            NodeBundle {
+                style: Style {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(18.0),
+                    bottom: Val::Px(108.0),
+                    width: Val::Px(430.0),
+                    padding: UiRect::all(Val::Px(12.0)),
+                    flex_direction: FlexDirection::Column,
+                    ..default()
+                },
+                background_color: Color::srgba(0.03, 0.07, 0.10, 0.92).into(),
+                ..default()
+            },
+        ))
+        .with_children(|panel| {
+            panel.spawn(TextBundle::from_section(
+                "Selecciona una carga",
+                TextStyle {
+                    font: font.clone(),
+                    font_size: 19.0,
+                    color: Color::srgb(1.0, 0.90, 0.30),
+                },
+            ));
+            panel
+                .spawn(NodeBundle {
+                    style: Style {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Row,
+                        flex_wrap: FlexWrap::Wrap,
+                        ..default()
+                    },
+                    ..default()
+                })
+                .with_children(|options_container| {
+                    for load_kg in options {
+                        let label = if load_kg <= 0.0 {
+                            "Peso corporal".to_string()
+                        } else {
+                            format!("{load_kg:.1} kg")
+                        };
+                        options_container
+                            .spawn((
+                                WeightOptionButton { machine, load_kg },
+                                ButtonBundle {
+                                    style: Style {
+                                        width: Val::Px(82.0),
+                                        height: Val::Px(36.0),
+                                        margin: UiRect::all(Val::Px(3.0)),
+                                        justify_content: JustifyContent::Center,
+                                        align_items: AlignItems::Center,
+                                        ..default()
+                                    },
+                                    background_color: Color::srgb(0.14, 0.22, 0.28).into(),
+                                    ..default()
+                                },
+                            ))
+                            .with_children(|button| {
+                                button.spawn(TextBundle::from_section(
+                                    label,
+                                    TextStyle {
+                                        font: font.clone(),
+                                        font_size: 14.0,
+                                        color: Color::WHITE,
+                                    },
+                                ));
+                            });
+                    }
+                });
+            panel.spawn(TextBundle::from_section(
+                "Haz clic en un peso y pulsa ENTER para confirmar",
+                TextStyle {
+                    font,
+                    font_size: 14.0,
+                    color: Color::srgb(0.82, 0.88, 0.92),
+                },
+            ));
+        });
+}
+
+fn handle_weight_option_click(
+    mut buttons_q: Query<(&Interaction, &WeightOptionButton), Changed<Interaction>>,
+    mut loadouts_q: Query<(&MachineSpec, &mut MachineLoadout)>,
+) {
+    for (interaction, button) in &mut buttons_q {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        if let Ok((spec, mut loadout)) = loadouts_q.get_mut(button.machine) {
+            loadout.select_load(spec, button.load_kg);
+        }
+    }
+}
+
+fn update_weight_picker_buttons(
+    interaction: Res<MachineInteraction>,
+    loadouts_q: Query<&MachineLoadout>,
+    mut buttons_q: Query<(&WeightOptionButton, &mut BackgroundColor)>,
+) {
+    let Some(machine) = interaction.configuring else {
+        return;
+    };
+    let Ok(loadout) = loadouts_q.get(machine) else {
+        return;
+    };
+    for (button, mut background) in &mut buttons_q {
+        if button.machine != machine {
+            continue;
+        }
+        *background = if (button.load_kg - loadout.selected_load_kg).abs() < 0.01 {
+            Color::srgb(0.82, 0.46, 0.10).into()
+        } else {
+            Color::srgb(0.14, 0.22, 0.28).into()
+        };
+    }
+}
+
+fn update_machine_weight_visuals(
+    loadouts_q: Query<(&MachineSpec, &MachineLoadout)>,
+    mut visuals_q: Query<(&MachineWeightVisual, &mut Visibility, &mut Transform)>,
+) {
+    for (visual, mut visibility, mut transform) in &mut visuals_q {
+        let Ok((spec, loadout)) = loadouts_q.get(visual.machine) else {
+            continue;
+        };
+        match visual.kind {
+            MachineWeightVisualKind::Plate { unit_kg, index }
+            | MachineWeightVisualKind::Dumbbell { unit_kg, index } => {
+                let visible = unit_kg > 0.0
+                    && loadout.selected_load_kg + 0.01 >= unit_kg * (index + 1) as f32;
+                *visibility = if visible {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                };
+            }
+            MachineWeightVisualKind::Selector {
+                base_translation,
+                travel,
+            } => {
+                let range = (spec.load_range_kg.y - spec.load_range_kg.x).max(0.001);
+                let ratio = ((loadout.selected_load_kg - spec.load_range_kg.x) / range)
+                    .clamp(0.0, 1.0);
+                transform.translation = base_translation + Vec3::Y * travel * ratio;
+                *visibility = Visibility::Visible;
+            }
+        }
+    }
+}
+
 fn update_interaction_prompt(
     mut commands: Commands,
     ui_font: Res<UiFont>,
@@ -461,11 +1024,21 @@ fn update_interaction_prompt(
             .get(using_entity)
             .map(|p| format!("E - Bajar de {} ({})", p.label, "en ejercicio"))
             .unwrap_or_else(|_| "E - Bajar de la máquina".to_string())
+    } else if let Some(configuring_entity) = interaction.configuring {
+        points_q
+            .get(configuring_entity)
+            .map(|p| {
+                format!(
+                    "Selecciona una carga para {} | ENTER: confirmar y comenzar | E: cancelar",
+                    p.label
+                )
+            })
+            .unwrap_or_else(|_| "ENTER: confirmar carga | E: cancelar".to_string())
     } else if let Some(nearby_entity) = interaction.nearby {
         points_q
             .get(nearby_entity)
-            .map(|p| format!("E - Usar máquina: {}", p.label))
-            .unwrap_or_else(|_| "E - Usar máquina".to_string())
+            .map(|p| format!("E - Seleccionar carga: {}", p.label))
+            .unwrap_or_else(|_| "E - Configurar carga".to_string())
     } else {
         String::new()
     };
@@ -511,14 +1084,27 @@ fn update_machine_info_panel(
     interaction: Res<MachineInteraction>,
     points_q: Query<&InteractionPoint>,
     specs_q: Query<&MachineSpec>,
+    loadouts_q: Query<&MachineLoadout>,
     mut panel_q: Query<(&mut Text, &mut Visibility), With<MachineInfoPanel>>,
 ) {
     let selected = interaction.selected.or(interaction.nearby);
     let panel_message = selected.and_then(|entity| {
         let point = points_q.get(entity).ok()?;
         let spec = specs_q.get(entity).ok()?;
+        let loadout = loadouts_q.get(entity).ok()?;
+        let load_label = match spec.load_system {
+            MachineLoadSystem::PlateLoaded => "Discos",
+            MachineLoadSystem::SelectorStack => "Selector",
+            MachineLoadSystem::Dumbbells => "Mancuernas",
+            MachineLoadSystem::Bodyweight => "Peso corporal",
+        };
+        let status = if loadout.confirmed {
+            "confirmada"
+        } else {
+            "pendiente de confirmar"
+        };
         Some(format!(
-            "{}\n{} ({})\nMúsculos: {}\nAgarres: {} | Recorrido: {:.0}-{:.0}%\nCarga prevista: {:.0}-{:.0} kg\nTAB: seleccionar otra estación",
+            "{}\n{} ({})\nMúsculos: {}\nAgarres: {} | Recorrido: {:.0}-{:.0}%\nCarga seleccionada: {:.1} kg ({}, {})\nResistencia efectiva: {:.1} kg | Fuerza: {:.0} N\nTAB: seleccionar | ENTER: confirmar",
             point.label,
             spec.description,
             spec.category,
@@ -526,8 +1112,11 @@ fn update_machine_info_panel(
             spec.grip_points.len(),
             spec.movement_limits.x * 100.0,
             spec.movement_limits.y * 100.0,
-            spec.load_range_kg.x,
-            spec.load_range_kg.y,
+            loadout.selected_load_kg,
+            load_label,
+            status,
+            spec.resistance_kg(loadout.selected_load_kg),
+            spec.resistance_newtons(loadout.selected_load_kg),
         ))
     });
 
@@ -572,6 +1161,8 @@ fn handle_machine_interaction(
     mut selection: ResMut<CharacterSelection>,
     mut player_q: Query<&mut Transform, (With<Player>, Without<InteractionPoint>)>,
     points_q: Query<(&Transform, &InteractionPoint), Without<Player>>,
+    specs_q: Query<&MachineSpec>,
+    mut loadouts_q: Query<&mut MachineLoadout>,
     mut parts_q: Query<(&MachineAnimatedPart, &mut Transform), (Without<Player>, Without<InteractionPoint>)>,
 ) {
     let Ok(mut player_transform) = player_q.get_single_mut() else {
@@ -579,22 +1170,37 @@ fn handle_machine_interaction(
     };
 
     if interaction.using.is_none() {
-        if keys.just_pressed(KeyCode::KeyE) {
-            if let Some(nearby_entity) = interaction.selected.or(interaction.nearby) {
-                if let Ok((point_transform, point)) = points_q.get(nearby_entity) {
-                    let snap_pos =
-                        point_transform.translation + point_transform.rotation * point.snap_offset;
-                    let snap_rot =
-                        point_transform.rotation * Quat::from_rotation_y(point.snap_rotation);
-                    player_transform.translation = snap_pos;
-                    player_transform.rotation = snap_rot;
-
-                    interaction.using = Some(nearby_entity);
-                    interaction.selected = Some(nearby_entity);
-                    interaction.active_pose = Some(point.pose);
-                    interaction.elapsed = 0.0;
-                    selection.forced_pose = Some(point.pose);
+        if interaction.configuring.is_none() {
+            if keys.just_pressed(KeyCode::KeyE) {
+                if let Some(nearby_entity) = interaction.selected.or(interaction.nearby) {
+                    interaction.configuring = Some(nearby_entity);
                 }
+            }
+        } else if keys.just_pressed(KeyCode::KeyE) {
+            interaction.configuring = None;
+        } else if keys.just_pressed(KeyCode::Enter) {
+            let Some(configuring_entity) = interaction.configuring else {
+                return;
+            };
+            if let (Ok((point_transform, point)), Ok(spec), Ok(mut loadout)) = (
+                points_q.get(configuring_entity),
+                specs_q.get(configuring_entity),
+                loadouts_q.get_mut(configuring_entity),
+            ) {
+                loadout.confirm(spec);
+                let snap_pos =
+                    point_transform.translation + point_transform.rotation * point.snap_offset;
+                let snap_rot =
+                    point_transform.rotation * Quat::from_rotation_y(point.snap_rotation);
+                player_transform.translation = snap_pos;
+                player_transform.rotation = snap_rot;
+
+                interaction.using = Some(configuring_entity);
+                interaction.selected = Some(configuring_entity);
+                interaction.configuring = None;
+                interaction.active_pose = Some(point.pose);
+                interaction.elapsed = 0.0;
+                selection.forced_pose = Some(point.pose);
             }
         }
     } else if keys.just_pressed(KeyCode::KeyE) {
@@ -658,5 +1264,43 @@ fn animate_active_machine_parts(
                     Quat::from_rotation_x(interaction.elapsed * speed) * part.base_rotation;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loadout_snaps_to_machine_step_and_calculates_resistance() {
+        let spec = MachineSpec::for_pose(CharacterPose::LegPress);
+        assert_eq!(spec.load_system, MachineLoadSystem::SelectorStack);
+        assert_eq!(spec.load_step_kg, 10.0);
+
+        let mut loadout = MachineLoadout::from_spec(&spec);
+        loadout.select_load(&spec, 30.0);
+        assert_eq!(loadout.selected_load_kg % spec.load_step_kg, 0.0);
+
+        loadout.confirm(&spec);
+        assert!(loadout.confirmed);
+        assert_eq!(loadout.confirmed_load_kg, loadout.selected_load_kg);
+        assert!((loadout.applied_force - spec.resistance_newtons(loadout.confirmed_load_kg)).abs() < 0.001);
+    }
+
+    #[test]
+    fn cardio_uses_bodyweight_and_does_not_accept_external_load() {
+        let spec = MachineSpec::for_pose(CharacterPose::Elliptical);
+        assert_eq!(spec.load_system, MachineLoadSystem::Bodyweight);
+        assert_eq!(spec.load_step_kg, 0.0);
+        assert_eq!(spec.default_load_kg, 0.0);
+        assert_eq!(spec.resistance_newtons(80.0), 0.0);
+    }
+
+    #[test]
+    fn plate_visual_capacity_is_bounded_and_nonzero() {
+        let spec = MachineSpec::for_pose(CharacterPose::BenchPress);
+        assert_eq!(spec.load_system, MachineLoadSystem::PlateLoaded);
+        assert!((1..=16).contains(&spec.visual_capacity()));
+        assert!(spec.visual_unit_kg() >= spec.load_step_kg);
     }
 }

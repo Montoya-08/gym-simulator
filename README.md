@@ -39,8 +39,10 @@ interactivos por máquina.
 - **Shift**: correr
 - **Clic izquierdo (mantenido) + arrastrar**: rotar cámara orbital
 - **Rueda del mouse**: acercar / alejar zoom (permite ver el edificio completo por fuera)
-- **`E`**: usar o bajar de una máquina cercana
+- **`E`**: abrir la selección de cargas o bajar de la máquina
 - **`TAB`**: seleccionar otra máquina cercana y consultar su ficha
+- **Clic en una opción de peso**: seleccionar manualmente la carga mostrada
+- **`ENTER`**: confirmar la carga y comenzar el ejercicio
 - **`C`**: alternar entre el personaje masculino y femenino
 - **`ESC`**: salir
 
