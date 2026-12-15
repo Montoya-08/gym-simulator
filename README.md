@@ -43,8 +43,24 @@ interactivos por máquina.
 - **`TAB`**: seleccionar otra máquina cercana y consultar su ficha
 - **Clic en una opción de peso**: seleccionar manualmente la carga mostrada
 - **`ENTER`**: confirmar la carga y comenzar el ejercicio
+- **`SPACE` (mantener)**: aplicar fuerza al mecanismo; al soltar, la resistencia,
+  el retorno y la amortiguación desaceleran el movimiento
 - **`C`**: alternar entre el personaje masculino y femenino
 - **`ESC`**: salir
+
+## Fuerza y físicas de las máquinas
+
+Cada estación conserva un estado físico configurable con masa efectiva,
+fricción, retorno, gravedad aplicada, amortiguación, velocidad máxima y límites
+articulares. La carga confirmada se convierte en resistencia efectiva; la fuerza
+virtual del personaje se aplica progresivamente mientras se mantiene `SPACE`.
+La aceleración, desaceleración y velocidad resultantes mueven las piezas de la
+máquina, y una carga que supera la capacidad virtual se marca como
+**SOBRECARGA** en la ficha. Estos parámetros son reglas de simulación del juego,
+no una medición biomecánica humana real.
+
+La prensa de pecho y la prensa de piernas incluyen pruebas unitarias de avance
+por fuerza, velocidad variable, límites de recorrido y detección de sobrecarga.
 
 ## Verificación
 

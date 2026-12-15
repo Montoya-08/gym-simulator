@@ -5,7 +5,7 @@
 //! y animación sincronizada de las piezas móviles de la máquina), y pulsar `E`
 //! de nuevo para bajar a un punto seguro en el pasillo.
 
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
 
@@ -51,6 +51,127 @@ pub struct MachineSpec {
     /// Multiplicador mecánico entre la carga indicada y la resistencia efectiva.
     pub resistance_factor: f32,
     pub default_load_kg: f32,
+    /// Parámetros de simulación configurables para el recorrido de la estación.
+    pub physics: MachinePhysicsConfig,
+}
+
+/// Grupo de fuerza virtual usado para calcular la capacidad del personaje.
+/// Estos valores pertenecen al gameplay y no representan una medición humana.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MachineStrengthGroup {
+    UpperBody,
+    LowerBody,
+    General,
+}
+
+/// Parámetros de la simulación de una máquina.
+#[derive(Clone, Copy, Debug)]
+pub struct MachinePhysicsConfig {
+    pub effective_mass_kg: f32,
+    pub friction_force_n: f32,
+    pub return_spring_force_n: f32,
+    /// Fracción configurable de la resistencia de la carga que actúa como gravedad.
+    pub gravity_scale: f32,
+    pub damping_per_second: f32,
+    pub max_speed: f32,
+    /// Límites articulares normalizados del mecanismo [mínimo, máximo].
+    pub joint_limits: Vec2,
+    pub strength_group: MachineStrengthGroup,
+}
+
+impl MachinePhysicsConfig {
+    pub fn for_pose(pose: CharacterPose) -> Self {
+        let general = Self {
+            effective_mass_kg: 28.0,
+            friction_force_n: 55.0,
+            return_spring_force_n: 24.0,
+            gravity_scale: 0.35,
+            damping_per_second: 2.0,
+            max_speed: 0.9,
+            joint_limits: Vec2::new(0.05, 0.95),
+            strength_group: MachineStrengthGroup::General,
+        };
+
+        match pose {
+            CharacterPose::ChestPress => Self {
+                effective_mass_kg: 24.0,
+                friction_force_n: 75.0,
+                return_spring_force_n: 32.0,
+                gravity_scale: 0.35,
+                damping_per_second: 1.8,
+                max_speed: 0.85,
+                joint_limits: Vec2::new(0.05, 0.95),
+                strength_group: MachineStrengthGroup::UpperBody,
+            },
+            CharacterPose::LegPress => Self {
+                effective_mass_kg: 90.0,
+                friction_force_n: 130.0,
+                return_spring_force_n: 45.0,
+                gravity_scale: 0.90,
+                damping_per_second: 1.6,
+                max_speed: 0.70,
+                joint_limits: Vec2::new(0.05, 0.95),
+                strength_group: MachineStrengthGroup::LowerBody,
+            },
+            CharacterPose::BenchPress
+            | CharacterPose::DumbbellPress
+            | CharacterPose::DumbbellCurl
+            | CharacterPose::BicepCurl
+            | CharacterPose::LateralRaise
+            | CharacterPose::ShoulderPress
+            | CharacterPose::TricepPushdown
+            | CharacterPose::LatPulldown
+            | CharacterPose::SeatedRow => Self {
+                strength_group: MachineStrengthGroup::UpperBody,
+                ..general
+            },
+            CharacterPose::HackSquat
+            | CharacterPose::SmithSquat
+            | CharacterPose::LegExtension
+            | CharacterPose::HipAdduction
+            | CharacterPose::HamstringCurl
+            | CharacterPose::SquatRack
+            | CharacterPose::DumbbellSquat
+            | CharacterPose::TreadmillRun
+            | CharacterPose::StationaryBike
+            | CharacterPose::Elliptical
+            | CharacterPose::StairClimber => Self {
+                strength_group: MachineStrengthGroup::LowerBody,
+                ..general
+            },
+            _ => general,
+        }
+    }
+}
+
+/// Capacidad de fuerza configurable del avatar virtual.
+#[derive(Resource, Clone, Debug)]
+pub struct VirtualCharacterStrength {
+    pub upper_body_force_n: f32,
+    pub lower_body_force_n: f32,
+    pub general_force_n: f32,
+    pub effort_ramp_per_second: f32,
+}
+
+impl Default for VirtualCharacterStrength {
+    fn default() -> Self {
+        Self {
+            upper_body_force_n: 900.0,
+            lower_body_force_n: 1_500.0,
+            general_force_n: 700.0,
+            effort_ramp_per_second: 4.0,
+        }
+    }
+}
+
+impl VirtualCharacterStrength {
+    pub fn capacity_for(&self, group: MachineStrengthGroup) -> f32 {
+        match group {
+            MachineStrengthGroup::UpperBody => self.upper_body_force_n,
+            MachineStrengthGroup::LowerBody => self.lower_body_force_n,
+            MachineStrengthGroup::General => self.general_force_n,
+        }
+    }
 }
 
 /// Sistema físico de carga de una estación.
@@ -337,6 +458,7 @@ impl MachineSpec {
             load_step_kg,
             resistance_factor,
             default_load_kg,
+            physics: MachinePhysicsConfig::for_pose(pose),
         }
     }
 
@@ -423,10 +545,117 @@ impl MachineLoadout {
         self.applied_force = 0.0;
     }
 
-    pub fn confirm(&mut self, spec: &MachineSpec) {
+    pub fn confirm(&mut self, _spec: &MachineSpec) {
         self.confirmed_load_kg = self.selected_load_kg;
-        self.applied_force = spec.resistance_newtons(self.confirmed_load_kg);
+        // La fuerza aplicada se calcula durante la simulación, no al confirmar
+        // la carga. Mantenerla en cero evita confundir resistencia con esfuerzo.
+        self.applied_force = 0.0;
         self.confirmed = true;
+    }
+}
+
+/// Estado dinámico de una máquina durante el uso.
+#[derive(Component, Clone, Debug)]
+pub struct MachinePhysicsState {
+    pub progress: f32,
+    pub velocity: f32,
+    pub acceleration: f32,
+    pub applied_force_n: f32,
+    pub resistance_force_n: f32,
+    pub gravity_force_n: f32,
+    pub capacity_force_n: f32,
+    pub effort: f32,
+    pub over_capacity: bool,
+    pub repetitions: u32,
+    last_progress: f32,
+}
+
+impl MachinePhysicsState {
+    pub fn new(spec: &MachineSpec) -> Self {
+        let progress = spec.physics.joint_limits.x;
+        Self {
+            progress,
+            velocity: 0.0,
+            acceleration: 0.0,
+            applied_force_n: 0.0,
+            resistance_force_n: 0.0,
+            gravity_force_n: 0.0,
+            capacity_force_n: 0.0,
+            effort: 0.0,
+            over_capacity: false,
+            repetitions: 0,
+            last_progress: progress,
+        }
+    }
+
+    pub fn reset(&mut self, spec: &MachineSpec) {
+        *self = Self::new(spec);
+    }
+
+    /// Integra un paso de tiempo usando fuerza neta, resistencia, amortiguación
+    /// y límites articulares. `effort_input` debe estar en [0, 1].
+    pub fn step(
+        &mut self,
+        spec: &MachineSpec,
+        loadout: &MachineLoadout,
+        strength: &VirtualCharacterStrength,
+        effort_input: f32,
+        delta_seconds: f32,
+    ) {
+        let dt = delta_seconds.clamp(0.0001, 0.1);
+        let config = spec.physics;
+        let capacity = strength.capacity_for(config.strength_group).max(0.0);
+        let load_force = spec.resistance_newtons(loadout.confirmed_load_kg).max(0.0);
+        let gravity_force = load_force * config.gravity_scale.max(0.0);
+        let resistance_force = gravity_force + config.friction_force_n.max(0.0);
+
+        self.capacity_force_n = capacity;
+        self.gravity_force_n = gravity_force;
+        self.resistance_force_n = resistance_force;
+        self.over_capacity = resistance_force > capacity + 0.01;
+
+        let target_effort = effort_input.clamp(0.0, 1.0);
+        self.effort = approach(
+            self.effort,
+            target_effort,
+            strength.effort_ramp_per_second.max(0.0) * dt,
+        );
+        self.applied_force_n = capacity * self.effort;
+
+        let return_force = (self.progress - config.joint_limits.x).max(0.0)
+            * config.return_spring_force_n.max(0.0);
+        let net_force = self.applied_force_n - resistance_force - return_force;
+        self.acceleration = net_force / config.effective_mass_kg.max(0.1);
+        self.velocity += self.acceleration * dt;
+        self.velocity *= (-config.damping_per_second.max(0.0) * dt).exp();
+        self.velocity = self
+            .velocity
+            .clamp(-config.max_speed.abs(), config.max_speed.abs());
+
+        let previous = self.progress;
+        self.progress = (self.progress + self.velocity * dt)
+            .clamp(config.joint_limits.x, config.joint_limits.y);
+        if (self.progress - config.joint_limits.x).abs() < 0.0001 && self.velocity < 0.0
+            || (self.progress - config.joint_limits.y).abs() < 0.0001 && self.velocity > 0.0
+        {
+            self.velocity = 0.0;
+        }
+        if previous < config.joint_limits.y - 0.002
+            && self.progress >= config.joint_limits.y - 0.002
+        {
+            self.repetitions = self.repetitions.saturating_add(1);
+        }
+        self.last_progress = previous;
+    }
+}
+
+fn approach(current: f32, target: f32, amount: f32) -> f32 {
+    if amount <= 0.0 {
+        current
+    } else if (target - current).abs() <= amount {
+        target
+    } else {
+        current + (target - current).signum() * amount
     }
 }
 
@@ -521,7 +750,9 @@ pub struct InteractionPlugin;
 
 impl Plugin for InteractionPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<MachineInteraction>().add_systems(
+        app.init_resource::<MachineInteraction>()
+            .init_resource::<VirtualCharacterStrength>()
+            .add_systems(
             Update,
             (
                 ensure_machine_specs,
@@ -534,6 +765,7 @@ impl Plugin for InteractionPlugin {
                 update_interaction_prompt,
                 update_machine_info_panel,
                 handle_machine_interaction,
+                simulate_active_machine_physics,
                 animate_active_machine_parts,
             )
                 .chain(),
@@ -558,6 +790,7 @@ fn ensure_machine_specs(
                 .insert((
                     machine_spec.clone(),
                     MachineLoadout::from_spec(&machine_spec),
+                    MachinePhysicsState::new(&machine_spec),
                 ))
                 .with_children(|children| {
                     for (index, position) in grip_points.into_iter().enumerate() {
@@ -1022,7 +1255,7 @@ fn update_interaction_prompt(
     let prompt_message = if let Some(using_entity) = interaction.using {
         points_q
             .get(using_entity)
-            .map(|p| format!("E - Bajar de {} ({})", p.label, "en ejercicio"))
+            .map(|p| format!("SPACE: aplicar fuerza | E - Bajar de {} ({})", p.label, "en ejercicio"))
             .unwrap_or_else(|_| "E - Bajar de la máquina".to_string())
     } else if let Some(configuring_entity) = interaction.configuring {
         points_q
@@ -1085,6 +1318,7 @@ fn update_machine_info_panel(
     points_q: Query<&InteractionPoint>,
     specs_q: Query<&MachineSpec>,
     loadouts_q: Query<&MachineLoadout>,
+    physics_q: Query<&MachinePhysicsState>,
     mut panel_q: Query<(&mut Text, &mut Visibility), With<MachineInfoPanel>>,
 ) {
     let selected = interaction.selected.or(interaction.nearby);
@@ -1092,6 +1326,7 @@ fn update_machine_info_panel(
         let point = points_q.get(entity).ok()?;
         let spec = specs_q.get(entity).ok()?;
         let loadout = loadouts_q.get(entity).ok()?;
+        let physics = physics_q.get(entity).ok()?;
         let load_label = match spec.load_system {
             MachineLoadSystem::PlateLoaded => "Discos",
             MachineLoadSystem::SelectorStack => "Selector",
@@ -1103,7 +1338,12 @@ fn update_machine_info_panel(
         } else {
             "pendiente de confirmar"
         };
-        Some(format!(
+        let overload = if physics.over_capacity {
+            " | SOBRECARGA: reduce la carga"
+        } else {
+            ""
+        };
+        let base = format!(
             "{}\n{} ({})\nMúsculos: {}\nAgarres: {} | Recorrido: {:.0}-{:.0}%\nCarga seleccionada: {:.1} kg ({}, {})\nResistencia efectiva: {:.1} kg | Fuerza: {:.0} N\nTAB: seleccionar | ENTER: confirmar",
             point.label,
             spec.description,
@@ -1117,6 +1357,18 @@ fn update_machine_info_panel(
             status,
             spec.resistance_kg(loadout.selected_load_kg),
             spec.resistance_newtons(loadout.selected_load_kg),
+        );
+        Some(format!(
+            "{base}\nFisica: fuerza {:.0} N | resistencia {:.0} N | capacidad {:.0} N\nVelocidad: {:.2} | Aceleracion: {:.2} | Limites articulares: {:.0}-{:.0}%\nRepeticiones: {}{}\nTAB: seleccionar | ENTER: confirmar | SPACE: aplicar fuerza",
+            physics.applied_force_n,
+            physics.resistance_force_n,
+            physics.capacity_force_n,
+            physics.velocity,
+            physics.acceleration,
+            spec.physics.joint_limits.x * 100.0,
+            spec.physics.joint_limits.y * 100.0,
+            physics.repetitions,
+            overload,
         ))
     });
 
@@ -1163,6 +1415,7 @@ fn handle_machine_interaction(
     points_q: Query<(&Transform, &InteractionPoint), Without<Player>>,
     specs_q: Query<&MachineSpec>,
     mut loadouts_q: Query<&mut MachineLoadout>,
+    mut physics_q: Query<&mut MachinePhysicsState>,
     mut parts_q: Query<(&MachineAnimatedPart, &mut Transform), (Without<Player>, Without<InteractionPoint>)>,
 ) {
     let Ok(mut player_transform) = player_q.get_single_mut() else {
@@ -1188,6 +1441,9 @@ fn handle_machine_interaction(
                 loadouts_q.get_mut(configuring_entity),
             ) {
                 loadout.confirm(spec);
+                if let Ok(mut physics) = physics_q.get_mut(configuring_entity) {
+                    physics.reset(spec);
+                }
                 let snap_pos =
                     point_transform.translation + point_transform.rotation * point.snap_offset;
                 let snap_rot =
@@ -1227,28 +1483,60 @@ fn handle_machine_interaction(
 }
 
 /// Anima las barras, placas de peso y pedales de la máquina que el jugador está usando.
-fn animate_active_machine_parts(
+fn simulate_active_machine_physics(
     time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
     mut interaction: ResMut<MachineInteraction>,
+    strength: Res<VirtualCharacterStrength>,
+    specs_q: Query<&MachineSpec>,
+    mut loadouts_q: Query<&mut MachineLoadout>,
+    mut physics_q: Query<&mut MachinePhysicsState>,
+) {
+    let Some(used_machine) = interaction.using else {
+        return;
+    };
+    let Ok(spec) = specs_q.get(used_machine) else {
+        return;
+    };
+    let Ok(mut loadout) = loadouts_q.get_mut(used_machine) else {
+        return;
+    };
+    let Ok(mut physics) = physics_q.get_mut(used_machine) else {
+        return;
+    };
+
+    let delta_seconds = time.delta_seconds();
+    let effort_input = if keys.pressed(KeyCode::Space) { 1.0 } else { 0.0 };
+    physics.step(
+        spec,
+        &loadout,
+        &strength,
+        effort_input,
+        delta_seconds,
+    );
+    loadout.applied_force = physics.applied_force_n;
+    interaction.elapsed += delta_seconds;
+}
+
+fn animate_active_machine_parts(
+    interaction: Res<MachineInteraction>,
+    physics_q: Query<&MachinePhysicsState>,
     mut parts_q: Query<(&MachineAnimatedPart, &mut Transform)>,
 ) {
     let Some(used_machine) = interaction.using else {
         return;
     };
-    let Some(pose) = interaction.active_pose else {
+    let Ok(physics) = physics_q.get(used_machine) else {
         return;
     };
-
-    interaction.elapsed += time.delta_seconds();
-    let cycle = pose.cycle_duration().max(0.1);
-    let u = (interaction.elapsed / cycle).fract();
-    let rep = 0.5 - 0.5 * (TAU * u).cos();
 
     for (part, mut transform) in &mut parts_q {
         if part.machine != used_machine {
             continue;
         }
-        let progress = rep.clamp(part.progress_limits.x, part.progress_limits.y);
+        let progress = physics
+            .progress
+            .clamp(part.progress_limits.x, part.progress_limits.y);
         match part.kind {
             MachineMotionKind::Translate(delta) => {
                 transform.translation = part.base_translation + delta * progress;
@@ -1261,7 +1549,7 @@ fn animate_active_machine_parts(
             }
             MachineMotionKind::SpinX(speed) => {
                 transform.rotation =
-                    Quat::from_rotation_x(interaction.elapsed * speed) * part.base_rotation;
+                    Quat::from_rotation_x(physics.progress * speed) * part.base_rotation;
             }
         }
     }
@@ -1284,7 +1572,7 @@ mod tests {
         loadout.confirm(&spec);
         assert!(loadout.confirmed);
         assert_eq!(loadout.confirmed_load_kg, loadout.selected_load_kg);
-        assert!((loadout.applied_force - spec.resistance_newtons(loadout.confirmed_load_kg)).abs() < 0.001);
+        assert_eq!(loadout.applied_force, 0.0);
     }
 
     #[test]
@@ -1302,5 +1590,64 @@ mod tests {
         assert_eq!(spec.load_system, MachineLoadSystem::PlateLoaded);
         assert!((1..=16).contains(&spec.visual_capacity()));
         assert!(spec.visual_unit_kg() >= spec.load_step_kg);
+    }
+
+    #[test]
+    fn chest_press_moves_only_when_force_is_applied() {
+        let spec = MachineSpec::for_pose(CharacterPose::ChestPress);
+        let mut loadout = MachineLoadout::from_spec(&spec);
+        loadout.select_load(&spec, 20.0);
+        loadout.confirm(&spec);
+        let strength = VirtualCharacterStrength::default();
+        let mut physics = MachinePhysicsState::new(&spec);
+        let start = physics.progress;
+
+        physics.step(&spec, &loadout, &strength, 0.0, 1.0 / 60.0);
+        assert_eq!(physics.progress, start);
+
+        for _ in 0..120 {
+            physics.step(&spec, &loadout, &strength, 1.0, 1.0 / 60.0);
+        }
+        assert!(physics.progress > start);
+        assert!(physics.applied_force_n > 0.0);
+        assert!(!physics.over_capacity);
+    }
+
+    #[test]
+    fn leg_press_detects_over_capacity_and_respects_joint_limit() {
+        let spec = MachineSpec::for_pose(CharacterPose::LegPress);
+        let mut loadout = MachineLoadout::from_spec(&spec);
+        loadout.select_load(&spec, 260.0);
+        loadout.confirm(&spec);
+        let strength = VirtualCharacterStrength::default();
+        let mut physics = MachinePhysicsState::new(&spec);
+        let start = physics.progress;
+
+        for _ in 0..120 {
+            physics.step(&spec, &loadout, &strength, 1.0, 1.0 / 60.0);
+        }
+        assert!(physics.over_capacity);
+        assert!(physics.progress <= start + 0.001);
+        assert!(physics.progress >= spec.physics.joint_limits.x);
+    }
+
+    #[test]
+    fn lighter_load_reaches_higher_speed_than_heavier_load() {
+        let spec = MachineSpec::for_pose(CharacterPose::ChestPress);
+        let strength = VirtualCharacterStrength::default();
+        let mut light = MachineLoadout::from_spec(&spec);
+        light.select_load(&spec, 10.0);
+        light.confirm(&spec);
+        let mut heavy = MachineLoadout::from_spec(&spec);
+        heavy.select_load(&spec, 100.0);
+        heavy.confirm(&spec);
+        let mut light_physics = MachinePhysicsState::new(&spec);
+        let mut heavy_physics = MachinePhysicsState::new(&spec);
+
+        for _ in 0..90 {
+            light_physics.step(&spec, &light, &strength, 1.0, 1.0 / 60.0);
+            heavy_physics.step(&spec, &heavy, &strength, 1.0, 1.0 / 60.0);
+        }
+        assert!(light_physics.velocity >= heavy_physics.velocity);
     }
 }

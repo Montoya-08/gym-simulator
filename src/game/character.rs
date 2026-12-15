@@ -25,7 +25,7 @@ use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::texture::ImageSampler;
 
-use crate::game::gym::interaction::MachineInteraction;
+use crate::game::gym::interaction::{MachineInteraction, MachinePhysicsState};
 use crate::game::player::Player;
 
 // ---------------------------------------------------------------------------
@@ -209,6 +209,7 @@ impl CharacterPose {
     }
 
     /// Duración de un ciclo completo de ejercicio (para sincronizar máquinas).
+    #[allow(dead_code)]
     pub fn cycle_duration(self) -> f32 {
         match self {
             CharacterPose::BenchPress
@@ -3100,7 +3101,9 @@ fn update_hand_dumbbells(
 
 fn play_character_animation(
     animation: Res<CharacterAnimationAssets>,
+    interaction: Res<MachineInteraction>,
     motion_q: Query<&CharacterMotion>,
+    physics_q: Query<&MachinePhysicsState>,
     mut rigs: Query<(
         &mut CharacterAnimator,
         &mut AnimationPlayer,
@@ -3120,6 +3123,14 @@ fn play_character_animation(
 
         let motion = motion_q.get(parent.get()).ok();
         if let Some(active) = player.animation_mut(node) {
+            let machine_speed = interaction
+                .using
+                .and_then(|machine| physics_q.get(machine).ok())
+                .map(|physics| {
+                    (0.12 + physics.effort * 1.05 + physics.velocity.abs() * 0.30)
+                        .clamp(0.08, 1.45)
+                })
+                .unwrap_or(1.0);
             let speed = match animator.pose {
                 CharacterPose::Walk => motion
                     .map(|value| 0.85 + (value.speed / 4.0).min(1.2))
@@ -3127,6 +3138,28 @@ fn play_character_animation(
                 CharacterPose::Run => motion
                     .map(|value| 0.85 + (value.speed / 7.0).min(1.1))
                     .unwrap_or(1.0),
+                CharacterPose::BenchPress
+                | CharacterPose::ChestPress
+                | CharacterPose::LatPulldown
+                | CharacterPose::SeatedRow
+                | CharacterPose::ShoulderPress
+                | CharacterPose::LateralRaise
+                | CharacterPose::BicepCurl
+                | CharacterPose::TricepPushdown
+                | CharacterPose::TreadmillRun
+                | CharacterPose::StationaryBike
+                | CharacterPose::LegPress
+                | CharacterPose::HackSquat
+                | CharacterPose::SmithSquat
+                | CharacterPose::LegExtension
+                | CharacterPose::HipAdduction
+                | CharacterPose::HamstringCurl
+                | CharacterPose::Elliptical
+                | CharacterPose::StairClimber
+                | CharacterPose::SquatRack
+                | CharacterPose::DumbbellSquat
+                | CharacterPose::DumbbellCurl
+                | CharacterPose::DumbbellPress => machine_speed,
                 _ => 1.0,
             };
             active.set_speed(speed);
