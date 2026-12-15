@@ -27,14 +27,14 @@ impl Default for ThirdPersonCameraSettings {
     fn default() -> Self {
         Self {
             distance: 7.0,
-            min_distance: 3.0,
-            max_distance: 14.0,
-            pitch: -0.45, // mirando ligeramente hacia abajo
-            min_pitch: -1.2,
-            max_pitch: -0.15,
+            min_distance: 2.5,
+            max_distance: 32.0,
+            pitch: -0.35, // mirando ligeramente hacia abajo
+            min_pitch: -1.15,
+            max_pitch: -0.06,
             yaw: 0.0,
             sensitivity: 0.005,
-            zoom_speed: 0.8,
+            zoom_speed: 1.0,
             follow_smoothness: 10.0,
             pivot_height: 1.4, // altura aproximada de hombros/cabeza
         }
@@ -68,15 +68,15 @@ fn spawn_camera(mut commands: Commands, settings: Res<ThirdPersonCameraSettings>
     ));
 }
 
-/// Orbita la camara con el boton derecho del mouse y hace zoom con la rueda.
+/// Orbita la camara con el boton izquierdo del mouse y hace zoom con la rueda.
 fn orbit_camera_input(
     mut settings: ResMut<ThirdPersonCameraSettings>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     mut motion_evr: EventReader<MouseMotion>,
     mut wheel_evr: EventReader<MouseWheel>,
 ) {
-    // Rotacion solo mientras se mantiene el boton derecho.
-    if mouse_buttons.pressed(MouseButton::Right) {
+    // Rotacion solo mientras se mantiene el boton izquierdo.
+    if mouse_buttons.pressed(MouseButton::Left) {
         for ev in motion_evr.read() {
             settings.yaw -= ev.delta.x * settings.sensitivity;
             settings.pitch -= ev.delta.y * settings.sensitivity;
@@ -118,8 +118,9 @@ fn follow_player_camera(
     let rotation = yaw_rot * pitch_rot;
     let desired_pos = pivot + rotation * Vec3::new(0.0, 0.0, settings.distance);
 
-    // Interpolacion exponencial suave para el seguimiento.
+    // Interpolacion exponencial suave para el seguimiento, evitando hundirse bajo el suelo.
     let t = (settings.follow_smoothness * time.delta_seconds()).min(1.0);
     camera_transform.translation = camera_transform.translation.lerp(desired_pos, t);
+    camera_transform.translation.y = camera_transform.translation.y.max(0.45);
     camera_transform.look_at(pivot, Vec3::Y);
 }

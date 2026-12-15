@@ -1,6 +1,8 @@
 ﻿use bevy::prelude::*;
 
 use crate::game::character::{CharacterMotion, MALE_START_POSITION};
+use crate::game::gym::GymObstacles;
+use crate::game::gym::interaction::MachineInteraction;
 
 /// Marcador del jugador controlable. Se transfiere entre los dos avatares
 /// cuando se pulsa `C`; el sistema de camara y este modulo siguen leyendo el
@@ -52,7 +54,7 @@ pub(crate) fn spawn_player(mut commands: Commands) {
     ));
 }
 
-/// Movimiento basico en el plano XZ con WASD.
+/// Movimiento basico en el plano XZ con las flechas del teclado.
 /// El movimiento es relativo a la orientacion de la camara (eje yaw).
 /// Ademas publica `CharacterMotion` para que el sistema de animaciones sepa
 /// cuando caminar, correr o quedarse en reposo.
@@ -62,6 +64,8 @@ fn move_player(
     settings: Res<PlayerMovementSettings>,
     camera_q: Query<&Transform, (With<crate::game::camera::MainCamera>, Without<Player>)>,
     mut player_q: Query<(&mut Transform, &mut CharacterMotion), With<Player>>,
+    obstacles: Res<GymObstacles>,
+    interaction: Res<MachineInteraction>,
 ) {
     let Ok((mut player_transform, mut motion)) = player_q.get_single_mut() else {
         return;
@@ -70,17 +74,25 @@ fn move_player(
         return;
     };
 
+    // Si el jugador está usando una máquina, no se permite caminar fuera de ella.
+    if interaction.using.is_some() {
+        motion.moving = false;
+        motion.running = false;
+        motion.speed = 0.0;
+        return;
+    }
+
     let mut input_dir = Vec3::ZERO;
-    if keys.pressed(KeyCode::KeyW) {
+    if keys.pressed(KeyCode::ArrowUp) {
         input_dir.z -= 1.0;
     }
-    if keys.pressed(KeyCode::KeyS) {
+    if keys.pressed(KeyCode::ArrowDown) {
         input_dir.z += 1.0;
     }
-    if keys.pressed(KeyCode::KeyA) {
+    if keys.pressed(KeyCode::ArrowLeft) {
         input_dir.x -= 1.0;
     }
-    if keys.pressed(KeyCode::KeyD) {
+    if keys.pressed(KeyCode::ArrowRight) {
         input_dir.x += 1.0;
     }
 
@@ -105,7 +117,11 @@ fn move_player(
     };
 
     let delta = move_dir * speed * time.delta_seconds();
-    player_transform.translation += delta;
+    let proposed = player_transform.translation + delta;
+
+    // Resolver colisiones con obstaculos registrados (maquinas, casilleros, etc.).
+    let resolved = obstacles.resolve(proposed, 0.35);
+    player_transform.translation = resolved;
 
     // Limites simples para mantenerse dentro del gimnasio (20x20, paredes en +/-10).
     let limit = 9.0;

@@ -1,118 +1,48 @@
-﻿# REAL GYM SIMULATOR 3D (Fase 2)
+﻿# REAL GYM SIMULATOR 3D
 
-Proyecto en **Rust + Bevy 0.14.2**. La Fase 2 añade personajes humanos 3D
-riggeados (masculino y femenino) sobre la base completa de la Fase 1.
+Simulador 3D de gimnasio en **Rust + Bevy 0.14.2** con personajes estilizados
+cartoon, fachada exterior e interior detallados y ejercicios biomecánicos
+interactivos por máquina.
 
-## Novedades de la Fase 2
+## Características principales
 
-- **Dos personajes humanos 3D** en escena: hombre en `x = -1.5` y mujer en
-  `x = +1.5`. Las posiciones vienen del prototipo `gym3d.html` (eliminado tras
-  trasladarlas al código) y el estilo visual se tomó de
-  `assets/reference/cartoon-gym-workout.jpg`, que se conserva como referencia.
-- **Anatomía atlética de estilo cartoon** generada proceduralmente: torso,
-  cintura, hombros, brazos, manos, piernas, pies, cabeza, orejas, nariz, ojos
-  y cabello (cola de caballo en la variante femenina), con proporciones
-  redondeadas y cabeza ligeramente agrandada.
-- **Ropa deportiva**: camiseta, pantalón corto, calcetines, muñequeras y
-  zapatos con suela, con la paleta de la referencia cartoon (piel cálida,
-  azul, rosa/rojo y acentos amarillo/coral).
-- **Materiales PBR y texturas procedurales** para piel, tejido y goma,
-  generadas en tiempo de ejecución (sin archivos externos).
-- **Esqueleto humano riggeado**: 22 huesos reales con `SkinnedMesh`,
-  `inverse_bindposes`, pesos normalizados y `AnimationTarget`.
-- **Sistema de animaciones** con 6 clips creados en Rust:
-  reposo, caminar, correr, sentarse, agarrar objetos y utilizar máquina.
-  Las transiciones entre clips usan `AnimationTransitions` (fade de 220 ms).
-- **Selección de personaje** con `C`: el componente `Player` se transfiere al
-  otro avatar; ambos permanecen en el gimnasio y el jugador controla uno.
-- **Posición inicial** dentro del gimnasio según la referencia (`-1.5` y
-  `+1.5` en X, sobre el suelo).
-
-## Requisitos
-
-- Windows 10/11
-- Rust estable (`rustup`) y Cargo
-- Toolchain C++ (MSVC Build Tools o MinGW-w64), según el target instalado
-
-Comprobar instalación:
-
-```powershell
-rustc --version
-cargo --version
-```
-
-> En PowerShell los comandos se ejecutan por separado (no uses `&&`).
-
-## Estructura del proyecto
-
-```text
-Gym Simulator/
-├── Cargo.toml
-├── README.md
-├── .gitignore
-├── assets/
-│   ├── models/      # Ancla para modelos glTF/GLB futuros (se mantiene intacta)
-│   ├── textures/    # Texturas externas futuras (las actuales son procedurales)
-│   └── reference/   # cartoon-gym-workout.jpg (referencia visual, no se carga en runtime)
-└── src/
-    ├── main.rs
-    └── game/
-        ├── mod.rs          # Plugin principal + ayuda en pantalla
-        ├── camera.rs       # Cámara orbital en tercera persona (Fase 1)
-        ├── lighting.rs     # Luces y sombras (Fase 1)
-        ├── gym.rs          # Gimnasio, props e ImportedModelsRoot (Fase 1)
-        ├── player.rs       # Movimiento WASD + publicación de CharacterMotion
-        └── character.rs    # Modelos, esqueleto, texturas y animaciones (Fase 2)
-```
-
-## Ejecución
-
-```powershell
-cd "C:\Users\telefonica\Desktop\Gym Simulator"
-cargo run
-```
+- **Personajes 3D estilo cartoon** basados en `assets/reference/Personajes.jpg`:
+  - **Masculino** (`x = -1.5`): piel cálida oscura, cabello con locs rizados,
+    barba completa, camiseta sin mangas amarilla, pantalón corto menta y
+    zapatillas teal con suela y cordones blancos.
+  - **Femenino** (`x = +1.5`): piel clara cálida, cabello platino con coleta
+    alta y coletero rosa, top deportivo coral, leggings lavanda y zapatillas
+    teal con cordones naranjas.
+- **Gimnasio y accesorios** inspirados en las referencias `assets/reference/Gym.jpg`
+  y `assets/reference/Accesorios.jpg`:
+  - **Interior**: suelo coral-terracota, paredes azul petróleo con ventanales,
+    espejos, mancuernas hexagonales con collares amarillos, pesas rusas,
+    discos redondeados, esterillas de yoga, cuerdas de saltar, báscula y botellas.
+  - **Exterior (al alejar el zoom)**: torre central de ladrillo oscuro con arco
+    y emblema circular `FITNESS GYM`, doble puerta acristalada con marquesina,
+    alas laterales de ladrillo crema con ventanales, acera, calle, arbustos y
+    horizonte urbano.
+- **Ejercicios reales por máquina**: cada estación ejecuta su propio
+  movimiento biomecánico (press de banca acostado, jalón al pecho, remo sentado,
+  press de hombros, elevaciones laterales, curl predicador, polea de tríceps,
+  cinta de correr, bicicleta estática con pedaleo, prensa de piernas, extensión
+  de cuádriceps, sentadilla con barra, sentadilla con mancuernas y press con
+  mancuernas) sincronizando las piezas móviles de la máquina.
 
 ## Controles
 
-- `W` `A` `S` `D`: mover al personaje controlado
-- `Shift`: correr (la animación cambia automáticamente a carrera)
-- `C`: alternar entre personaje masculino y femenino
-- `1`: reposo · `2`: caminar · `3`: correr
-- `4`: sentarse · `5`: agarrar objeto · `6`: usar máquina
-- Mouse (botón derecho mantenido): rotar cámara orbital
-- Rueda del mouse: zoom in/out
-- `ESC`: cerrar la ventana
-
-Las teclas `1`–`6` fuerzan la pose para probar las animaciones. Al pulsar
-`WASD`, el movimiento real recupera el control y reproduce caminar/correr.
-El otro avatar permanece en reposo en su posición de referencia.
-
-## Integración con sistemas anteriores
-
-No se eliminó ningún sistema de la Fase 1:
-
-- `LightingPlugin`, `GymPlugin`, `CameraPlugin` siguen intactos.
-- `PlayerPlugin` conserva `Player`, `PlayerMovementSettings`, WASD, Shift y
-  el límite del gimnasio. Solo se sustituyó la cápsula placeholder por el
-  modelo riggeado, que es el propósito de esta fase.
-- `ImportedModelsRoot` sigue disponible para cargar `.glb`/`.gltf` futuros;
-  el generador procedural es compatible con ese flujo.
+- **Flechas (`↑` `↓` `←` `→`)**: mover al personaje controlado
+- **Shift**: correr
+- **Clic izquierdo (mantenido) + arrastrar**: rotar cámara orbital
+- **Rueda del mouse**: acercar / alejar zoom (permite ver el edificio completo por fuera)
+- **`E`**: usar o bajar de una máquina cercana
+- **`C`**: alternar entre el personaje masculino y femenino
+- **`ESC`**: salir
 
 ## Verificación
 
 ```powershell
 cargo check --locked
 cargo test --locked
+cargo run
 ```
-
-Las pruebas unitarias comprueban la compleción del esqueleto, la coherencia de
-las posiciones de bind, la normalización de los pesos de skinning, la
-generación de los seis clips y las posiciones iniciales de referencia.
-
-## Notas técnicas
-
-- Bevy `0.14.2`, edición Rust 2021.
-- Los seis clips comparten un único `AnimationGraph`; cada avatar tiene su
-  propio `AnimationPlayer`, por lo que se pueden animar de forma independiente.
-- Las texturas se crean con `Image::new_fill` y muestreo lineal, sin depender
-  de archivos en `assets/textures/`.
