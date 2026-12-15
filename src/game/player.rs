@@ -1,6 +1,10 @@
 ﻿use bevy::prelude::*;
 
-/// Marcador del jugador controlable.
+use crate::game::character::{CharacterMotion, MALE_START_POSITION};
+
+/// Marcador del jugador controlable. Se transfiere entre los dos avatares
+/// cuando se pulsa `C`; el sistema de camara y este modulo siguen leyendo el
+/// mismo componente, por lo que no se rompe ningun sistema anterior.
 #[derive(Component)]
 pub struct Player;
 
@@ -32,71 +36,34 @@ impl Plugin for PlayerPlugin {
     }
 }
 
-/// Crea el avatar del jugador (capsula simple como placeholder).
-/// Mas adelante se reemplazara por un modelo 3D importado.
-fn spawn_player(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    let body_mesh = meshes.add(Capsule3d::new(0.35, 1.2));
-    let head_mesh = meshes.add(Sphere::new(0.28));
-    let body_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.2, 0.45, 0.85),
-        perceptual_roughness: 0.6,
-        metallic: 0.05,
-        ..default()
-    });
-    let head_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.95, 0.82, 0.72),
-        perceptual_roughness: 0.7,
-        ..default()
-    });
-
-    // Entidad raiz del jugador (controla posicion y orientacion).
-    commands
-        .spawn((
-            Player,
-            Name::new("Player"),
-            SpatialBundle {
-                transform: Transform::from_xyz(0.0, 0.0, 0.0),
-                ..default()
-            },
-        ))
-        .with_children(|parent| {
-            // Cuerpo
-            parent.spawn((
-                Name::new("PlayerBody"),
-                PbrBundle {
-                    mesh: body_mesh,
-                    material: body_material,
-                    transform: Transform::from_xyz(0.0, 0.95, 0.0),
-                    ..default()
-                },
-            ));
-            // Cabeza
-            parent.spawn((
-                Name::new("PlayerHead"),
-                PbrBundle {
-                    mesh: head_mesh,
-                    material: head_material,
-                    transform: Transform::from_xyz(0.0, 1.85, 0.0),
-                    ..default()
-                },
-            ));
-        });
+/// Crea la raiz del avatar controlable en la posicion inicial del hombre del
+/// prototipo `gym3d.html` (x = -1.5). El modelo 3D riggeado se cuelga de esta
+/// entidad desde `character.rs`, sustituyendo la capsula placeholder de la
+/// Fase 1 sin eliminar el marcador `Player` ni su logica de movimiento.
+pub(crate) fn spawn_player(mut commands: Commands) {
+    commands.spawn((
+        Player,
+        CharacterMotion::default(),
+        Name::new("MaleAvatar"),
+        SpatialBundle {
+            transform: Transform::from_translation(MALE_START_POSITION),
+            ..default()
+        },
+    ));
 }
 
 /// Movimiento basico en el plano XZ con WASD.
 /// El movimiento es relativo a la orientacion de la camara (eje yaw).
+/// Ademas publica `CharacterMotion` para que el sistema de animaciones sepa
+/// cuando caminar, correr o quedarse en reposo.
 fn move_player(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     settings: Res<PlayerMovementSettings>,
     camera_q: Query<&Transform, (With<crate::game::camera::MainCamera>, Without<Player>)>,
-    mut player_q: Query<&mut Transform, With<Player>>,
+    mut player_q: Query<(&mut Transform, &mut CharacterMotion), With<Player>>,
 ) {
-    let Ok(mut player_transform) = player_q.get_single_mut() else {
+    let Ok((mut player_transform, mut motion)) = player_q.get_single_mut() else {
         return;
     };
     let Ok(camera_transform) = camera_q.get_single() else {
@@ -118,6 +85,9 @@ fn move_player(
     }
 
     if input_dir.length_squared() == 0.0 {
+        motion.moving = false;
+        motion.running = false;
+        motion.speed = 0.0;
         return;
     }
     input_dir = input_dir.normalize();
@@ -127,7 +97,8 @@ fn move_player(
     let yaw_rot = Quat::from_rotation_y(yaw);
     let move_dir = yaw_rot * input_dir;
 
-    let speed = if keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight) {
+    let running = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    let speed = if running {
         settings.run_speed
     } else {
         settings.walk_speed
@@ -146,4 +117,8 @@ fn move_player(
     player_transform.rotation = player_transform
         .rotation
         .slerp(target_rot, settings.turn_speed * time.delta_seconds());
+
+    motion.moving = true;
+    motion.running = running;
+    motion.speed = speed;
 }

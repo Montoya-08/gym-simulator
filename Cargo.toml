@@ -2,7 +2,7 @@
 name = "real_gym_simulator_3d"
 version = "0.1.0"
 edition = "2021"
-description = "REAL GYM SIMULATOR 3D - simulador 3D de gimnasio (Fase 1)"
+description = "REAL GYM SIMULATOR 3D - simulador 3D de gimnasio con personajes riggeados (Fase 2)"
 authors = ["Gym Simulator Team"]
 
 [dependencies]

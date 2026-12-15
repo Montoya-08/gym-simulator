@@ -12,7 +12,7 @@ fn main() {
             DefaultPlugins
                 .set(WindowPlugin {
                     primary_window: Some(Window {
-                        title: "REAL GYM SIMULATOR 3D - Fase 1".to_string(),
+                        title: "REAL GYM SIMULATOR 3D - Fase 2".to_string(),
                         resolution: WindowResolution::new(1280.0, 720.0),
                         present_mode: PresentMode::AutoVsync,
                         resizable: true,

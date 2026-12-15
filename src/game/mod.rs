@@ -1,11 +1,13 @@
 ﻿use bevy::prelude::*;
 
 pub mod camera;
+pub mod character;
 pub mod gym;
 pub mod lighting;
 pub mod player;
 
 use camera::CameraPlugin;
+use character::CharacterPlugin;
 use gym::GymPlugin;
 use lighting::LightingPlugin;
 use player::PlayerPlugin;
@@ -16,8 +18,14 @@ pub struct GamePlugin;
 
 impl Plugin for GamePlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((LightingPlugin, GymPlugin, PlayerPlugin, CameraPlugin))
-            .add_systems(Startup, spawn_ui_hints);
+        app.add_plugins((
+            LightingPlugin,
+            GymPlugin,
+            PlayerPlugin,
+            CharacterPlugin,
+            CameraPlugin,
+        ))
+        .add_systems(Startup, spawn_ui_hints);
     }
 }
 
@@ -29,7 +37,7 @@ fn spawn_ui_hints(mut commands: Commands) {
     commands.spawn((
         TextBundle::from_sections([
             TextSection::new(
-                "REAL GYM SIMULATOR 3D - Fase 1\n",
+                "REAL GYM SIMULATOR 3D - Fase 2\n",
                 TextStyle {
                     font_size: 22.0,
                     color: Color::WHITE,
@@ -37,7 +45,15 @@ fn spawn_ui_hints(mut commands: Commands) {
                 },
             ),
             TextSection::new(
-                "WASD: mover | Shift: correr | Mouse der.: rotar camara | Rueda: zoom | ESC: salir",
+                "WASD: mover | Shift: correr | C: hombre/mujer | 1-6: reposo/caminar/correr/sentar/agarrar/maquina\n",
+                TextStyle {
+                    font_size: 16.0,
+                    color: Color::srgb(0.9, 0.9, 0.9),
+                    ..default()
+                },
+            ),
+            TextSection::new(
+                "Mouse der.: rotar camara | Rueda: zoom | ESC: salir",
                 TextStyle {
                     font_size: 16.0,
                     color: Color::srgb(0.9, 0.9, 0.9),
