@@ -84,7 +84,7 @@ fn spawn_ui_hints(mut commands: Commands, ui_font: Res<UiFont>) {
                 },
             ),
             TextSection::new(
-                "E: usar máquina | Clic izq.: rotar cámara | Rueda: zoom | ESC: salir",
+                "TAB: seleccionar máquina | E: usar | Clic izq.: rotar cámara | Rueda: zoom | ESC: salir",
                 TextStyle {
                     font,
                     font_size: 16.0,

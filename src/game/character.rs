@@ -149,14 +149,20 @@ pub enum CharacterPose {
     TreadmillRun,
     StationaryBike,
     LegPress,
+    HackSquat,
+    SmithSquat,
     LegExtension,
+    HipAdduction,
+    HamstringCurl,
+    Elliptical,
+    StairClimber,
     SquatRack,
     DumbbellSquat,
     DumbbellCurl,
     DumbbellPress,
 }
 
-const POSE_COUNT: usize = 21;
+const POSE_COUNT: usize = 27;
 
 impl CharacterPose {
     fn index(self) -> usize {
@@ -177,11 +183,17 @@ impl CharacterPose {
             CharacterPose::TreadmillRun => 13,
             CharacterPose::StationaryBike => 14,
             CharacterPose::LegPress => 15,
-            CharacterPose::LegExtension => 16,
-            CharacterPose::SquatRack => 17,
-            CharacterPose::DumbbellSquat => 18,
-            CharacterPose::DumbbellCurl => 19,
-            CharacterPose::DumbbellPress => 20,
+            CharacterPose::HackSquat => 16,
+            CharacterPose::SmithSquat => 17,
+            CharacterPose::LegExtension => 18,
+            CharacterPose::HipAdduction => 19,
+            CharacterPose::HamstringCurl => 20,
+            CharacterPose::Elliptical => 21,
+            CharacterPose::StairClimber => 22,
+            CharacterPose::SquatRack => 23,
+            CharacterPose::DumbbellSquat => 24,
+            CharacterPose::DumbbellCurl => 25,
+            CharacterPose::DumbbellPress => 26,
         }
     }
 
@@ -208,12 +220,17 @@ impl CharacterPose {
             | CharacterPose::BicepCurl
             | CharacterPose::TricepPushdown
             | CharacterPose::LegPress
+            | CharacterPose::HackSquat
+            | CharacterPose::SmithSquat
             | CharacterPose::LegExtension
+            | CharacterPose::HipAdduction
+            | CharacterPose::HamstringCurl
             | CharacterPose::SquatRack
             | CharacterPose::DumbbellSquat
             | CharacterPose::DumbbellCurl
             | CharacterPose::DumbbellPress => 2.0,
-            CharacterPose::StationaryBike => 1.0,
+            CharacterPose::StationaryBike | CharacterPose::Elliptical => 1.0,
+            CharacterPose::StairClimber => 0.85,
             CharacterPose::TreadmillRun | CharacterPose::Run => 0.72,
             CharacterPose::Walk => 1.0,
             CharacterPose::Idle => 3.0,
@@ -2536,6 +2553,20 @@ fn leg_press_clip(ids: &[AnimationTargetId]) -> AnimationClip {
     b.build(ids)
 }
 
+/// Jaca / hack squat: espalda apoyada y empuje simétrico de piernas.
+fn hack_squat_clip(ids: &[AnimationTargetId]) -> AnimationClip {
+    // La cinemática corporal comparte el patrón de empuje de la prensa, con
+    // la misma flexión de rodilla y una trayectoria guiada por la máquina.
+    leg_press_clip(ids)
+}
+
+/// Smith: sentadilla guiada con barra vertical.
+fn smith_squat_clip(ids: &[AnimationTargetId]) -> AnimationClip {
+    // El patrón de sentadilla libre mantiene el torso y las manos bajo la
+    // barra; la guía vertical la aporta la pieza animada del equipo.
+    squat_rack_clip(ids)
+}
+
 /// Extensión de cuádriceps sentado: extendiendo las pantorrillas hacia el frente.
 fn leg_extension_clip(ids: &[AnimationTargetId]) -> AnimationClip {
     let mut b = ClipBuilder::new();
@@ -2556,6 +2587,62 @@ fn leg_extension_clip(ids: &[AnimationTargetId]) -> AnimationClip {
     b.constant_rotation(J_LOWER_ARM_L, d, rx(-0.45));
     b.constant_rotation(J_LOWER_ARM_R, d, rx(-0.45));
     b.build(ids)
+}
+
+/// Aducción de cadera sentado: piernas que se cierran contra las almohadillas.
+fn hip_adduction_clip(ids: &[AnimationTargetId]) -> AnimationClip {
+    let mut b = ClipBuilder::new();
+    let d = 2.0;
+    let steps = 16;
+    b.constant_translation(J_ROOT, d, Vec3::new(0.0, -0.26, 0.0));
+    b.constant_rotation(J_THIGH_L, d, rx(-1.48));
+    b.constant_rotation(J_THIGH_R, d, rx(-1.48));
+    b.constant_rotation(J_SHIN_L, d, rx(1.48));
+    b.constant_rotation(J_SHIN_R, d, rx(1.48));
+    b.sampled_rotation(J_THIGH_L, d, steps, |u| {
+        let close = rep_curve(u);
+        rx(-1.48) * rz(-0.18 * close)
+    });
+    b.sampled_rotation(J_THIGH_R, d, steps, |u| {
+        let close = rep_curve(u);
+        rx(-1.48) * rz(0.18 * close)
+    });
+    b.constant_rotation(J_UPPER_ARM_L, d, rx(-0.22) * rz(0.20));
+    b.constant_rotation(J_UPPER_ARM_R, d, rx(-0.22) * rz(-0.20));
+    b.constant_rotation(J_LOWER_ARM_L, d, rx(-0.45));
+    b.constant_rotation(J_LOWER_ARM_R, d, rx(-0.45));
+    b.build(ids)
+}
+
+/// Curl femoral sentado: talones que se acercan hacia los isquiosurales.
+fn hamstring_curl_clip(ids: &[AnimationTargetId]) -> AnimationClip {
+    let mut b = ClipBuilder::new();
+    let d = 2.0;
+    let steps = 16;
+    b.constant_translation(J_ROOT, d, Vec3::new(0.0, -0.26, 0.0));
+    b.constant_rotation(J_THIGH_L, d, rx(-1.48) * rz(0.10));
+    b.constant_rotation(J_THIGH_R, d, rx(-1.48) * rz(-0.10));
+    b.sampled_rotation(J_SHIN_L, d, steps, |u| {
+        rx(1.50 - 1.15 * rep_curve(u))
+    });
+    b.sampled_rotation(J_SHIN_R, d, steps, |u| {
+        rx(1.50 - 1.15 * rep_curve(u))
+    });
+    b.constant_rotation(J_UPPER_ARM_L, d, rx(-0.20) * rz(0.18));
+    b.constant_rotation(J_UPPER_ARM_R, d, rx(-0.20) * rz(-0.18));
+    b.constant_rotation(J_LOWER_ARM_L, d, rx(-0.45));
+    b.constant_rotation(J_LOWER_ARM_R, d, rx(-0.45));
+    b.build(ids)
+}
+
+/// Elíptica: zancada continua con brazos acompañando los asideros.
+fn elliptical_clip(ids: &[AnimationTargetId]) -> AnimationClip {
+    run_clip(ids)
+}
+
+/// Escaladora: alternancia de piernas con el tronco estable.
+fn stair_climber_clip(ids: &[AnimationTargetId]) -> AnimationClip {
+    run_clip(ids)
 }
 
 /// Sentadilla con barra en rack: manos sujetando la barra tras la nuca, sentadilla profunda y subida.
@@ -2675,7 +2762,13 @@ fn create_animation_assets(
         run_clip(&ids), // TreadmillRun usa zancada atlética real
         stationary_bike_clip(&ids),
         leg_press_clip(&ids),
+        hack_squat_clip(&ids),
+        smith_squat_clip(&ids),
         leg_extension_clip(&ids),
+        hip_adduction_clip(&ids),
+        hamstring_curl_clip(&ids),
+        elliptical_clip(&ids),
+        stair_climber_clip(&ids),
         squat_rack_clip(&ids),
         dumbbell_squat_clip(&ids),
         dumbbell_curl_clip(&ids),

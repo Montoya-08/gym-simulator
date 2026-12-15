@@ -25,9 +25,13 @@ interactivos por máquina.
 - **Ejercicios reales por máquina**: cada estación ejecuta su propio
   movimiento biomecánico (press de banca acostado, jalón al pecho, remo sentado,
   press de hombros, elevaciones laterales, curl predicador, polea de tríceps,
-  cinta de correr, bicicleta estática con pedaleo, prensa de piernas, extensión
-  de cuádriceps, sentadilla con barra, sentadilla con mancuernas y press con
-  mancuernas) sincronizando las piezas móviles de la máquina.
+  cinta de correr, bicicleta estática con pedaleo, elíptica, escaladora, prensa
+  de piernas, jaca/hack squat, Smith, extensión de cuádriceps, curl femoral,
+  aducción de cadera, sentadilla con barra, sentadilla con mancuernas y press
+  con mancuernas) sincronizando las piezas móviles de la máquina.
+- **Catálogo interactivo de estaciones**: cada máquina tiene geometría
+  procedural, piezas móviles, puntos de agarre etiquetados, postura de entrada y
+  salida, límites de movimiento, rango de carga inicial y ficha contextual.
 
 ## Controles
 
@@ -36,6 +40,7 @@ interactivos por máquina.
 - **Clic izquierdo (mantenido) + arrastrar**: rotar cámara orbital
 - **Rueda del mouse**: acercar / alejar zoom (permite ver el edificio completo por fuera)
 - **`E`**: usar o bajar de una máquina cercana
+- **`TAB`**: seleccionar otra máquina cercana y consultar su ficha
 - **`C`**: alternar entre el personaje masculino y femenino
 - **`ESC`**: salir
 

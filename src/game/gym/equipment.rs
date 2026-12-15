@@ -34,6 +34,7 @@ pub fn spawn_equipment(
     spawn_arms_zone(&mut commands, &mut meshes, &mats, &mut obstacles);
     spawn_cardio_zone(&mut commands, &mut meshes, &mats, &mut obstacles);
     spawn_legs_zone(&mut commands, &mut meshes, &mats, &mut obstacles);
+    spawn_extended_machine_zone(&mut commands, &mut meshes, &mats, &mut obstacles);
     spawn_free_weights_zone(&mut commands, &mut meshes, &mats, &mut obstacles);
 }
 
@@ -54,6 +55,7 @@ fn attach_anim(
         base_translation,
         base_rotation,
         kind,
+        progress_limits: Vec2::new(0.0, 1.0),
     });
 }
 
@@ -1121,7 +1123,7 @@ fn spawn_legs_zone(
     let root = machine_root(commands, "Legs_LegExtension", Vec3::new(0.9, 0.0, 7.3), 0.0);
     commands.entity(root).insert(InteractionPoint {
         action: InteractionAction::UseMachine,
-        label: "Extensión de piernas",
+        label: "Extensión de cuádriceps",
         pose: CharacterPose::LegExtension,
         radius: 2.2,
         snap_offset: Vec3::new(0.0, 0.06, 0.22),
@@ -1205,6 +1207,584 @@ fn spawn_legs_zone(
         MachineMotionKind::Translate(Vec3::new(0.0, 0.30, 0.0)),
     );
     obstacle(obstacles, 0.9, 7.3, 1.4, 1.5);
+}
+
+// ---------------------------------------------------------------------------
+// Máquinas adicionales: jaca, Smith, cadera, femoral y cardio avanzado
+// ---------------------------------------------------------------------------
+
+fn spawn_extended_machine_zone(
+    commands: &mut Commands,
+    meshes: &mut ResMut<Assets<Mesh>>,
+    mats: &GymMaterials,
+    obstacles: &mut ResMut<GymObstacles>,
+) {
+    // 1. Jaca / hack squat: carro guiado, respaldo y plataforma de pies.
+    let root = machine_root(
+        commands,
+        "Legs_HackSquat",
+        Vec3::new(-3.0, 0.0, 7.2),
+        0.0,
+    );
+    commands.entity(root).insert(InteractionPoint {
+        action: InteractionAction::UseMachine,
+        label: "Jaca / Hack squat",
+        pose: CharacterPose::HackSquat,
+        radius: 2.3,
+        snap_offset: Vec3::new(0.0, 0.02, 0.58),
+        snap_rotation: PI,
+        exit_offset: Vec3::new(0.0, 0.0, -1.35),
+    });
+    frame(commands, meshes, mats, root, "HackSquat", 1.9, 2.5, 1.8);
+    let mut sled = Entity::PLACEHOLDER;
+    commands.entity(root).with_children(|child| {
+        sled = child
+            .spawn((
+                Name::new("HackSquatSled"),
+                SpatialBundle {
+                    transform: Transform::from_xyz(0.0, 1.36, 0.36)
+                        .with_rotation(Quat::from_rotation_x(0.48)),
+                    ..default()
+                },
+            ))
+            .with_children(|s| {
+                child_box(
+                    s,
+                    meshes,
+                    &mats.upholstery_red,
+                    "HackShoulderPad",
+                    Vec3::new(0.0, 0.12, 0.0),
+                    Vec3::new(0.96, 0.20, 0.26),
+                );
+                child_box(
+                    s,
+                    meshes,
+                    &mats.upholstery_blue,
+                    "HackBackPad",
+                    Vec3::new(0.0, -0.28, 0.0),
+                    Vec3::new(0.76, 0.72, 0.14),
+                );
+                child_box(
+                    s,
+                    meshes,
+                    &mats.steel,
+                    "HackFootplate",
+                    Vec3::new(0.0, -0.66, 0.12),
+                    Vec3::new(0.92, 0.10, 0.66),
+                );
+                for x in [-0.48_f32, 0.48] {
+                    child_cylinder(
+                        s,
+                        meshes,
+                        &mats.chrome,
+                        format!("HackGrip{x}"),
+                        Vec3::new(x, -0.02, -0.20),
+                        0.035,
+                        0.30,
+                        'y',
+                    );
+                }
+            })
+            .id();
+        for x in [-0.68_f32, 0.68] {
+            child_cylinder(
+                child,
+                meshes,
+                &mats.chrome,
+                format!("HackRail{x}"),
+                Vec3::new(x, 1.30, 0.0),
+                0.028,
+                2.15,
+                'y',
+            );
+        }
+    });
+    attach_anim(
+        commands,
+        sled,
+        root,
+        Vec3::new(0.0, 1.36, 0.36),
+        Quat::from_rotation_x(0.48),
+        MachineMotionKind::Translate(Vec3::new(0.0, -0.42, 0.18)),
+    );
+    obstacle(obstacles, -3.0, 7.2, 2.0, 1.9);
+
+    // 2. Smith: barra olímpica guiada verticalmente entre dos columnas.
+    let root = machine_root(
+        commands,
+        "FreeWeights_SmithMachine",
+        Vec3::new(3.1, 0.0, 7.2),
+        0.0,
+    );
+    commands.entity(root).insert(InteractionPoint {
+        action: InteractionAction::UseMachine,
+        label: "Smith",
+        pose: CharacterPose::SmithSquat,
+        radius: 2.3,
+        snap_offset: Vec3::new(0.0, 0.0, 0.10),
+        snap_rotation: 0.0,
+        exit_offset: Vec3::new(0.0, 0.0, -1.35),
+    });
+    frame(commands, meshes, mats, root, "Smith", 1.85, 2.45, 1.45);
+    let mut smith_bar = Entity::PLACEHOLDER;
+    commands.entity(root).with_children(|child| {
+        child_box(
+            child,
+            meshes,
+            &mats.upholstery_blue,
+            "SmithBench",
+            Vec3::new(0.0, 0.52, 0.20),
+            Vec3::new(0.50, 0.14, 1.24),
+        );
+        child_box_rotated(
+            child,
+            meshes,
+            &mats.upholstery_blue,
+            "SmithBack",
+            Vec3::new(0.0, 0.80, 0.48),
+            Vec3::new(0.50, 0.56, 0.12),
+            Quat::from_rotation_x(0.32),
+        );
+        smith_bar = child
+            .spawn((
+                Name::new("SmithBarAssembly"),
+                SpatialBundle {
+                    transform: Transform::from_xyz(0.0, 1.48, 0.0),
+                    ..default()
+                },
+            ))
+            .with_children(|bar| {
+                child_cylinder(bar, meshes, &mats.chrome, "SmithBar", Vec3::ZERO, 0.040, 2.05, 'x');
+                child_round_barbell_plates(bar, meshes, mats, 0.0, 0.0, 0.82, "Smith");
+            })
+            .id();
+        for x in [-0.72_f32, 0.72] {
+            child_cylinder(
+                child,
+                meshes,
+                &mats.dark_steel,
+                format!("SmithGuide{x}"),
+                Vec3::new(x, 1.28, 0.0),
+                0.032,
+                2.30,
+                'y',
+            );
+        }
+    });
+    attach_anim(
+        commands,
+        smith_bar,
+        root,
+        Vec3::new(0.0, 1.48, 0.0),
+        Quat::IDENTITY,
+        MachineMotionKind::Translate(Vec3::new(0.0, -0.42, 0.0)),
+    );
+    obstacle(obstacles, 3.1, 7.2, 2.0, 1.7);
+
+    // 3. Aducción de cadera: dos almohadillas móviles con eje independiente.
+    let root = machine_root(
+        commands,
+        "Legs_HipAdduction",
+        Vec3::new(-3.3, 0.0, 4.8),
+        0.0,
+    );
+    commands.entity(root).insert(InteractionPoint {
+        action: InteractionAction::UseMachine,
+        label: "Aducción de cadera",
+        pose: CharacterPose::HipAdduction,
+        radius: 2.1,
+        snap_offset: Vec3::new(0.0, 0.05, 0.22),
+        snap_rotation: PI,
+        exit_offset: Vec3::new(0.0, 0.0, -1.20),
+    });
+    frame(commands, meshes, mats, root, "HipAdduction", 1.55, 1.40, 1.35);
+    let mut pad_left = Entity::PLACEHOLDER;
+    let mut pad_right = Entity::PLACEHOLDER;
+    let mut stack = Entity::PLACEHOLDER;
+    commands.entity(root).with_children(|child| {
+        child_box(
+            child,
+            meshes,
+            &mats.upholstery_blue,
+            "HipAdductionSeat",
+            Vec3::new(0.0, 0.52, 0.18),
+            Vec3::new(0.58, 0.12, 0.54),
+        );
+        child_box_rotated(
+            child,
+            meshes,
+            &mats.upholstery_blue,
+            "HipAdductionBack",
+            Vec3::new(0.0, 0.84, 0.40),
+            Vec3::new(0.58, 0.66, 0.12),
+            Quat::from_rotation_x(0.24),
+        );
+        pad_left = child
+            .spawn((
+                Name::new("HipAdductionPadL"),
+                SpatialBundle {
+                    transform: Transform::from_xyz(-0.28, 0.80, 0.02),
+                    ..default()
+                },
+            ))
+            .with_children(|p| {
+                child_box(
+                    p,
+                    meshes,
+                    &mats.upholstery,
+                    "InnerThighPadL",
+                    Vec3::new(-0.12, 0.0, 0.0),
+                    Vec3::new(0.22, 0.30, 0.16),
+                );
+            })
+            .id();
+        pad_right = child
+            .spawn((
+                Name::new("HipAdductionPadR"),
+                SpatialBundle {
+                    transform: Transform::from_xyz(0.28, 0.80, 0.02),
+                    ..default()
+                },
+            ))
+            .with_children(|p| {
+                child_box(
+                    p,
+                    meshes,
+                    &mats.upholstery,
+                    "InnerThighPadR",
+                    Vec3::new(0.12, 0.0, 0.0),
+                    Vec3::new(0.22, 0.30, 0.16),
+                );
+            })
+            .id();
+        stack = child_box(
+            child,
+            meshes,
+            &mats.black,
+            "HipAdductionStack",
+            Vec3::new(0.0, 0.50, -0.52),
+            Vec3::new(0.40, 0.84, 0.18),
+        );
+    });
+    attach_anim(
+        commands,
+        pad_left,
+        root,
+        Vec3::new(-0.28, 0.80, 0.02),
+        Quat::IDENTITY,
+        MachineMotionKind::RotateZ(-0.34),
+    );
+    attach_anim(
+        commands,
+        pad_right,
+        root,
+        Vec3::new(0.28, 0.80, 0.02),
+        Quat::IDENTITY,
+        MachineMotionKind::RotateZ(0.34),
+    );
+    attach_anim(
+        commands,
+        stack,
+        root,
+        Vec3::new(0.0, 0.50, -0.52),
+        Quat::IDENTITY,
+        MachineMotionKind::Translate(Vec3::new(0.0, 0.28, 0.0)),
+    );
+    obstacle(obstacles, -3.3, 4.8, 1.7, 1.5);
+
+    // 4. Curl femoral sentado: rodillo posterior y pila de placas.
+    let root = machine_root(
+        commands,
+        "Legs_HamstringCurl",
+        Vec3::new(-1.45, 0.0, 4.8),
+        0.0,
+    );
+    commands.entity(root).insert(InteractionPoint {
+        action: InteractionAction::UseMachine,
+        label: "Curl femoral",
+        pose: CharacterPose::HamstringCurl,
+        radius: 2.1,
+        snap_offset: Vec3::new(0.0, 0.05, 0.24),
+        snap_rotation: PI,
+        exit_offset: Vec3::new(0.0, 0.0, -1.20),
+    });
+    frame(commands, meshes, mats, root, "HamstringCurl", 1.45, 1.45, 1.35);
+    let mut roller_arm = Entity::PLACEHOLDER;
+    let mut stack = Entity::PLACEHOLDER;
+    commands.entity(root).with_children(|child| {
+        child_box(
+            child,
+            meshes,
+            &mats.upholstery_red,
+            "HamstringSeat",
+            Vec3::new(0.0, 0.52, 0.22),
+            Vec3::new(0.58, 0.12, 0.54),
+        );
+        child_box_rotated(
+            child,
+            meshes,
+            &mats.upholstery_red,
+            "HamstringBack",
+            Vec3::new(0.0, 0.84, 0.46),
+            Vec3::new(0.58, 0.68, 0.12),
+            Quat::from_rotation_x(0.24),
+        );
+        stack = child_box(
+            child,
+            meshes,
+            &mats.black,
+            "HamstringStack",
+            Vec3::new(0.0, 0.50, -0.52),
+            Vec3::new(0.40, 0.86, 0.18),
+        );
+        roller_arm = child
+            .spawn((
+                Name::new("HamstringRollerArm"),
+                SpatialBundle {
+                    transform: Transform::from_xyz(0.0, 0.56, -0.08),
+                    ..default()
+                },
+            ))
+            .with_children(|arm| {
+                child_cylinder(
+                    arm,
+                    meshes,
+                    &mats.chrome,
+                    "HamstringShaft",
+                    Vec3::new(0.0, -0.12, -0.12),
+                    0.028,
+                    0.36,
+                    'y',
+                );
+                child_cylinder(
+                    arm,
+                    meshes,
+                    &mats.upholstery,
+                    "HamstringRoller",
+                    Vec3::new(0.0, -0.28, -0.16),
+                    0.10,
+                    0.62,
+                    'x',
+                );
+            })
+            .id();
+    });
+    attach_anim(
+        commands,
+        roller_arm,
+        root,
+        Vec3::new(0.0, 0.56, -0.08),
+        Quat::IDENTITY,
+        MachineMotionKind::RotateX(-1.10),
+    );
+    attach_anim(
+        commands,
+        stack,
+        root,
+        Vec3::new(0.0, 0.50, -0.52),
+        Quat::IDENTITY,
+        MachineMotionKind::Translate(Vec3::new(0.0, 0.28, 0.0)),
+    );
+    obstacle(obstacles, -1.45, 4.8, 1.6, 1.5);
+
+    // 5. Elípticas: pedales y brazos que giran en sincronía con la zancada.
+    for (i, x) in [-7.5_f32, -5.5].into_iter().enumerate() {
+        let root = machine_root(
+            commands,
+            format!("Cardio_Elliptical{i}"),
+            Vec3::new(x, 0.0, 3.6),
+            0.0,
+        );
+        commands.entity(root).insert(InteractionPoint {
+            action: InteractionAction::UseMachine,
+            label: "Elíptica",
+            pose: CharacterPose::Elliptical,
+            radius: 2.2,
+            snap_offset: Vec3::new(0.0, 0.34, 0.20),
+            snap_rotation: PI,
+            exit_offset: Vec3::new(0.0, 0.0, -1.20),
+        });
+        let mut pedal_group = Entity::PLACEHOLDER;
+        let mut handle_group = Entity::PLACEHOLDER;
+        commands.entity(root).with_children(|child| {
+            child_box(
+                child,
+                meshes,
+                &mats.dark_steel,
+                "EllipticalBase",
+                Vec3::new(0.0, 0.06, 0.0),
+                Vec3::new(0.58, 0.10, 1.35),
+            );
+            child_cylinder(
+                child,
+                meshes,
+                &mats.rubber,
+                "EllipticalFlywheel",
+                Vec3::new(0.0, 0.40, -0.42),
+                0.30,
+                0.10,
+                'x',
+            );
+            child_cylinder(
+                child,
+                meshes,
+                &mats.chrome,
+                "EllipticalMast",
+                Vec3::new(0.0, 0.86, -0.26),
+                0.038,
+                1.20,
+                'y',
+            );
+            child_box(
+                child,
+                meshes,
+                &mats.screen,
+                "EllipticalConsole",
+                Vec3::new(0.0, 1.44, -0.28),
+                Vec3::new(0.56, 0.28, 0.12),
+            );
+            pedal_group = child
+                .spawn((
+                    Name::new("EllipticalPedals"),
+                    SpatialBundle {
+                        transform: Transform::from_xyz(0.0, 0.38, 0.0),
+                        ..default()
+                    },
+                ))
+                .with_children(|p| {
+                    for x in [-0.20_f32, 0.20] {
+                        child_box(
+                            p,
+                            meshes,
+                            &mats.teal,
+                            format!("EllipticalPedal{x}"),
+                            Vec3::new(x, 0.0, 0.18),
+                            Vec3::new(0.16, 0.06, 0.52),
+                        );
+                    }
+                })
+                .id();
+            handle_group = child
+                .spawn((
+                    Name::new("EllipticalHandles"),
+                    SpatialBundle {
+                        transform: Transform::from_xyz(0.0, 1.08, -0.18),
+                        ..default()
+                    },
+                ))
+                .with_children(|h| {
+                    for x in [-0.24_f32, 0.24] {
+                        child_cylinder(
+                            h,
+                            meshes,
+                            &mats.chrome,
+                            format!("EllipticalGrip{x}"),
+                            Vec3::new(x, 0.0, 0.0),
+                            0.035,
+                            0.72,
+                            'y',
+                        );
+                    }
+                })
+                .id();
+        });
+        attach_anim(
+            commands,
+            pedal_group,
+            root,
+            Vec3::new(0.0, 0.38, 0.0),
+            Quat::IDENTITY,
+            MachineMotionKind::SpinX(-std::f32::consts::TAU),
+        );
+        attach_anim(
+            commands,
+            handle_group,
+            root,
+            Vec3::new(0.0, 1.08, -0.18),
+            Quat::IDENTITY,
+            MachineMotionKind::RotateZ(0.36),
+        );
+        obstacle(obstacles, x, 3.6, 0.90, 1.50);
+    }
+
+    // 6. Escaladora: banco de peldaños, pasamanos y consola frontal.
+    let root = machine_root(
+        commands,
+        "Cardio_StairClimber",
+        Vec3::new(7.4, 0.0, 3.6),
+        0.0,
+    );
+    commands.entity(root).insert(InteractionPoint {
+        action: InteractionAction::UseMachine,
+        label: "Escaladora",
+        pose: CharacterPose::StairClimber,
+        radius: 2.2,
+        snap_offset: Vec3::new(0.0, 0.34, 0.20),
+        snap_rotation: PI,
+        exit_offset: Vec3::new(0.0, 0.0, -1.20),
+    });
+    frame(commands, meshes, mats, root, "StairClimber", 1.35, 2.35, 1.45);
+    let mut steps = Entity::PLACEHOLDER;
+    commands.entity(root).with_children(|child| {
+        child_box(
+            child,
+            meshes,
+            &mats.dark_steel,
+            "StairBase",
+            Vec3::new(0.0, 0.08, 0.16),
+            Vec3::new(0.82, 0.16, 0.92),
+        );
+        child_box(
+            child,
+            meshes,
+            &mats.screen,
+            "StairConsole",
+            Vec3::new(0.0, 1.56, -0.48),
+            Vec3::new(0.66, 0.34, 0.12),
+        );
+        steps = child
+            .spawn((
+                Name::new("StairSteps"),
+                SpatialBundle {
+                    transform: Transform::from_xyz(0.0, 0.18, 0.20),
+                    ..default()
+                },
+            ))
+            .with_children(|s| {
+                for (i, z) in [-0.30_f32, -0.04, 0.22, 0.48].into_iter().enumerate() {
+                    child_box(
+                        s,
+                        meshes,
+                        &mats.rubber,
+                        format!("StairStep{i}"),
+                        Vec3::new(0.0, i as f32 * 0.10, z),
+                        Vec3::new(0.62, 0.10, 0.22),
+                    );
+                }
+            })
+            .id();
+        for x in [-0.42_f32, 0.42] {
+            child_cylinder(
+                child,
+                meshes,
+                &mats.chrome,
+                format!("StairHandrail{x}"),
+                Vec3::new(x, 1.16, -0.16),
+                0.035,
+                1.50,
+                'y',
+            );
+        }
+    });
+    attach_anim(
+        commands,
+        steps,
+        root,
+        Vec3::new(0.0, 0.18, 0.20),
+        Quat::IDENTITY,
+        MachineMotionKind::Translate(Vec3::new(0.0, 0.10, -0.12)),
+    );
+    obstacle(obstacles, 7.4, 3.6, 1.25, 1.40);
 }
 
 // ---------------------------------------------------------------------------
