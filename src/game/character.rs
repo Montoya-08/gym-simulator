@@ -17,15 +17,18 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::time::Duration;
 
 use bevy::animation::prelude::AnimationTransitions;
-use bevy::animation::{AnimationTarget, AnimationTargetId};
+use bevy::animation::{animate_targets, AnimationTarget, AnimationTargetId};
 use bevy::prelude::*;
 use bevy::render::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::render::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::texture::ImageSampler;
+use bevy::transform::TransformSystem;
 
-use crate::game::gym::interaction::{MachineInteraction, MachinePhysicsState};
+use crate::game::gym::interaction::{
+    MachineExercisePhase, MachineGripPoint, MachineInteraction, MachinePhysicsState,
+};
 use crate::game::player::Player;
 
 // ---------------------------------------------------------------------------
@@ -270,6 +273,22 @@ pub struct CharacterMotion {
 #[derive(Component)]
 pub struct CharacterRig;
 
+/// Entidades de los huesos del rig procedural, conservadas para resolver IK.
+#[derive(Component, Clone)]
+struct CharacterRigJoints {
+    entities: Vec<Entity>,
+}
+
+/// Estado suavizado de la IK, respiración y contracción del personaje activo.
+#[derive(Component, Default)]
+struct CharacterIkState {
+    weight: f32,
+    left_target: Vec3,
+    right_target: Vec3,
+    breath_phase: f32,
+    contraction: f32,
+}
+
 /// Raiz transformable de cada personaje. El que ademas tiene `Player` es el
 /// personaje controlable; el otro permanece como personaje de referencia.
 #[derive(Component)]
@@ -342,6 +361,12 @@ impl Plugin for CharacterPlugin {
                     swap_character_system,
                 )
                     .chain(),
+            );
+            app.add_systems(
+                PostUpdate,
+                apply_exercise_ik
+                    .after(animate_targets)
+                    .before(TransformSystem::TransformPropagate),
             );
     }
 }
@@ -2867,6 +2892,7 @@ fn spawn_character_parts(
             AnimationPlayer::default(),
             AnimationTransitions::new(),
             CharacterAnimator::default(),
+            CharacterIkState::default(),
         ))
         .id();
 
@@ -2895,6 +2921,10 @@ fn spawn_character_parts(
         let parent = joint.parent.unwrap_or(J_ROOT);
         commands.entity(joint_entities[parent]).add_child(entity);
     }
+
+    commands.entity(rig).insert(CharacterRigJoints {
+        entities: joint_entities.clone(),
+    });
 
     // Mancuernas hexagonales acopladas a ambas manos (se muestran al hacer ejercicios libres).
     spawn_hand_dumbbell(commands, meshes, &material_set, rig, joint_entities[J_HAND_L], "L");
@@ -3038,11 +3068,15 @@ fn character_input(
         return;
     }
 
-    // Solo las flechas del teclado mueven al personaje y retoman el control real.
+    // Flechas y WASD mueven al personaje y retoman el control real.
     if keys.pressed(KeyCode::ArrowUp)
         || keys.pressed(KeyCode::ArrowDown)
         || keys.pressed(KeyCode::ArrowLeft)
         || keys.pressed(KeyCode::ArrowRight)
+        || keys.pressed(KeyCode::KeyW)
+        || keys.pressed(KeyCode::KeyA)
+        || keys.pressed(KeyCode::KeyS)
+        || keys.pressed(KeyCode::KeyD)
     {
         selection.forced_pose = None;
     }
@@ -3127,8 +3161,14 @@ fn play_character_animation(
                 .using
                 .and_then(|machine| physics_q.get(machine).ok())
                 .map(|physics| {
-                    (0.12 + physics.effort * 1.05 + physics.velocity.abs() * 0.30)
-                        .clamp(0.08, 1.45)
+                    let phase_speed = match physics.phase {
+                        MachineExercisePhase::Preparing => 0.42,
+                        MachineExercisePhase::Effort => 1.0,
+                        MachineExercisePhase::Return => 0.68,
+                        MachineExercisePhase::Rest => 0.12,
+                    };
+                    (phase_speed * (0.35 + physics.effort * 0.85 + physics.velocity.abs() * 0.25))
+                        .clamp(0.05, 1.45)
                 })
                 .unwrap_or(1.0);
             let speed = match animator.pose {
@@ -3163,6 +3203,260 @@ fn play_character_animation(
                 _ => 1.0,
             };
             active.set_speed(speed);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct IkWorldPose {
+    translation: Vec3,
+    rotation: Quat,
+    scale: Vec3,
+}
+
+fn compose_ik_pose(parent: IkWorldPose, local: &Transform) -> IkWorldPose {
+    IkWorldPose {
+        translation: parent.translation + parent.rotation * (parent.scale * local.translation),
+        rotation: parent.rotation * local.rotation,
+        scale: parent.scale * local.scale,
+    }
+}
+
+fn joint_world_pose(index: usize, rig_pose: IkWorldPose, locals: &[Transform]) -> IkWorldPose {
+    if index == J_ROOT {
+        return rig_pose;
+    }
+    let mut path = Vec::new();
+    let mut current = Some(index);
+    while let Some(joint) = current {
+        if joint == J_ROOT {
+            break;
+        }
+        path.push(joint);
+        current = JOINT_PARENTS[joint];
+    }
+    path.reverse();
+
+    path.into_iter()
+        .fold(rig_pose, |parent, joint| compose_ik_pose(parent, &locals[joint]))
+}
+
+fn move_towards(current: f32, target: f32, amount: f32) -> f32 {
+    if amount <= 0.0 || (target - current).abs() <= amount {
+        target
+    } else {
+        current + (target - current).signum() * amount
+    }
+}
+
+fn solve_two_bone_ik(
+    start: Vec3,
+    elbow: Vec3,
+    hand: Vec3,
+    target: Vec3,
+) -> Option<(Vec3, Vec3)> {
+    let upper_length = start.distance(elbow);
+    let lower_length = elbow.distance(hand);
+    if upper_length < 0.0001 || lower_length < 0.0001 {
+        return None;
+    }
+
+    let raw_direction = target - start;
+    let raw_distance = raw_direction.length();
+    if raw_distance < 0.0001 {
+        return None;
+    }
+    let direction = raw_direction / raw_distance;
+    let min_distance = (upper_length - lower_length).abs() + 0.0001;
+    let max_distance = (upper_length + lower_length - 0.0001).max(min_distance);
+    let distance = raw_distance.clamp(min_distance, max_distance);
+    let target = start + direction * distance;
+
+    let line_projection = (elbow - start).dot(direction);
+    let mut bend = elbow - (start + direction * line_projection);
+    if bend.length_squared() < 0.000001 {
+        bend = Vec3::Y.cross(direction);
+        if bend.length_squared() < 0.000001 {
+            bend = Vec3::Z.cross(direction);
+        }
+    }
+    let bend_direction = bend.normalize();
+    let along = (upper_length.powi(2) - lower_length.powi(2) + distance.powi(2))
+        / (2.0 * distance);
+    let height = (upper_length.powi(2) - along.powi(2)).max(0.0).sqrt();
+    let target_elbow = start + direction * along + bend_direction * height;
+    Some((target_elbow, target))
+}
+
+fn solve_arm_rotations(
+    shoulder_index: usize,
+    upper_index: usize,
+    lower_index: usize,
+    hand_index: usize,
+    target: Vec3,
+    world: &[IkWorldPose],
+) -> Option<(Quat, Quat)> {
+    let upper_start = world[upper_index].translation;
+    let elbow = world[lower_index].translation;
+    let hand = world[hand_index].translation;
+    let (target_elbow, target_hand) = solve_two_bone_ik(upper_start, elbow, hand, target)?;
+    let current_upper_direction = (elbow - upper_start).normalize();
+    let desired_upper_direction = (target_elbow - upper_start).normalize();
+    let current_lower_direction = (hand - elbow).normalize();
+    let desired_lower_direction = (target_hand - target_elbow).normalize();
+
+    let desired_upper_world =
+        Quat::from_rotation_arc(current_upper_direction, desired_upper_direction)
+            * world[upper_index].rotation;
+    let desired_lower_world =
+        Quat::from_rotation_arc(current_lower_direction, desired_lower_direction)
+            * world[lower_index].rotation;
+    let upper_local = world[shoulder_index].rotation.inverse() * desired_upper_world;
+    let lower_local = desired_upper_world.inverse() * desired_lower_world;
+    Some((upper_local, lower_local))
+}
+
+fn grip_targets(
+    machine: Entity,
+    grips_q: &Query<(&MachineGripPoint, &GlobalTransform)>,
+) -> Option<(Vec3, Vec3)> {
+    let mut grips: Vec<(usize, Vec3, Quat)> = grips_q
+        .iter()
+        .filter(|(grip, _)| grip.machine == machine)
+        .map(|(grip, transform)| {
+            let world = transform.compute_transform();
+            (grip.index, world.translation, world.rotation)
+        })
+        .collect();
+    grips.sort_by_key(|(index, _, _)| *index);
+    let first = grips.first()?;
+    if grips.len() == 1 {
+        let axis = first.2 * Vec3::X;
+        Some((first.1 + axis * 0.18, first.1 - axis * 0.18))
+    } else {
+        Some((grips[1].1, first.1))
+    }
+}
+
+/// Aplica IK de dos huesos despuÃ©s de evaluar el clip de Bevy. El clip aporta
+/// la intenciÃ³n corporal y esta capa corrige el extremo de cada brazo hacia el
+/// agarre real, con suavizado de entrada y salida para evitar saltos.
+fn apply_exercise_ik(
+    time: Res<Time>,
+    interaction: Res<MachineInteraction>,
+    physics_q: Query<&MachinePhysicsState>,
+    player_q: Query<Entity, With<Player>>,
+    grips_q: Query<(&MachineGripPoint, &GlobalTransform)>,
+    mut rigs_q: Query<(
+        &CharacterRigJoints,
+        &GlobalTransform,
+        &Parent,
+        &mut CharacterIkState,
+    )>,
+    mut transforms: ParamSet<(Query<&Transform>, Query<&mut Transform>)>,
+) {
+    let player = player_q.get_single().ok();
+    let active_machine = interaction.using;
+    let targets = active_machine.and_then(|machine| grip_targets(machine, &grips_q));
+    let physics = active_machine.and_then(|machine| physics_q.get(machine).ok());
+
+    for (rig_joints, rig_global, parent, mut ik) in &mut rigs_q {
+        let active = player.is_some_and(|player| parent.get() == player) && targets.is_some();
+        let target_weight = if active { 1.0 } else { 0.0 };
+        ik.weight = move_towards(ik.weight, target_weight, time.delta_seconds() * 2.8);
+        if let Some((left, right)) = targets.filter(|_| active) {
+            ik.left_target = left;
+            ik.right_target = right;
+        }
+
+        if ik.weight < 0.001 {
+            ik.contraction = move_towards(ik.contraction, 0.0, time.delta_seconds() * 4.0);
+            continue;
+        }
+        let mut locals = {
+            let local_q = transforms.p0();
+            let Some(locals) = rig_joints
+                .entities
+                .iter()
+                .map(|entity| local_q.get(*entity).ok().cloned())
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            locals
+        };
+
+        let rig_transform = rig_global.compute_transform();
+        let rig_pose = IkWorldPose {
+            translation: rig_transform.translation,
+            rotation: rig_transform.rotation,
+            scale: rig_transform.scale,
+        };
+        let mut world = Vec::with_capacity(rig_joints.entities.len());
+        for index in 0..rig_joints.entities.len() {
+            world.push(joint_world_pose(index, rig_pose, &locals));
+        }
+
+        let (effort, velocity, phase) = physics
+            .map(|state| (state.effort, state.velocity, state.phase))
+            .unwrap_or((0.0, 0.0, MachineExercisePhase::Rest));
+        ik.contraction = move_towards(
+            ik.contraction,
+            if matches!(phase, MachineExercisePhase::Effort) {
+                effort
+            } else {
+                0.0
+            },
+            time.delta_seconds() * 3.5,
+        );
+        if active {
+            let breath_rate = 0.8 + effort * 1.8 + velocity.abs() * 0.5;
+            ik.breath_phase = (ik.breath_phase + time.delta_seconds() * breath_rate * TAU)
+                .rem_euclid(TAU);
+            let breath_wave = ik.breath_phase.sin();
+            let chest_breath = breath_wave * (0.006 + ik.contraction * 0.009);
+            let chest = &mut locals[J_CHEST];
+            chest.rotation = Quat::from_rotation_x(chest_breath) * chest.rotation;
+            chest.scale = Vec3::splat(1.0 + ik.contraction * 0.006);
+        }
+
+        let left_hand = world[J_HAND_L].translation;
+        let right_hand = world[J_HAND_R].translation;
+        let left_target = left_hand.lerp(ik.left_target, ik.weight);
+        let right_target = right_hand.lerp(ik.right_target, ik.weight);
+        let left_rotations = solve_arm_rotations(
+            J_SHOULDER_L,
+            J_UPPER_ARM_L,
+            J_LOWER_ARM_L,
+            J_HAND_L,
+            left_target,
+            &world,
+        );
+        let right_rotations = solve_arm_rotations(
+            J_SHOULDER_R,
+            J_UPPER_ARM_R,
+            J_LOWER_ARM_R,
+            J_HAND_R,
+            right_target,
+            &world,
+        );
+
+        let mut local_q = transforms.p1();
+        if let Some((upper, lower)) = left_rotations {
+            if let Ok(mut transform) = local_q.get_mut(rig_joints.entities[J_UPPER_ARM_L]) {
+                transform.rotation = upper;
+            }
+            if let Ok(mut transform) = local_q.get_mut(rig_joints.entities[J_LOWER_ARM_L]) {
+                transform.rotation = lower;
+            }
+        }
+        if let Some((upper, lower)) = right_rotations {
+            if let Ok(mut transform) = local_q.get_mut(rig_joints.entities[J_UPPER_ARM_R]) {
+                transform.rotation = upper;
+            }
+            if let Ok(mut transform) = local_q.get_mut(rig_joints.entities[J_LOWER_ARM_R]) {
+                transform.rotation = lower;
+            }
         }
     }
 }
@@ -3260,6 +3554,19 @@ mod tests {
         ] {
             assert!(clip.duration() > 0.0);
         }
+    }
+
+    #[test]
+    fn two_bone_ik_reaches_a_reachable_grip_without_changing_bone_lengths() {
+        let start = Vec3::ZERO;
+        let elbow = Vec3::new(0.0, -0.27, 0.0);
+        let hand = Vec3::new(0.0, -0.51, 0.0);
+        let target = Vec3::new(0.18, -0.26, 0.12);
+        let (target_elbow, target_hand) = solve_two_bone_ik(start, elbow, hand, target).unwrap();
+
+        assert!((target_hand - target).length() < 0.0001);
+        assert!((target_elbow.distance(start) - elbow.distance(start)).abs() < 0.0001);
+        assert!((target_hand.distance(target_elbow) - hand.distance(elbow)).abs() < 0.0001);
     }
 
     #[test]

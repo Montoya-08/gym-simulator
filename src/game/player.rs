@@ -54,7 +54,7 @@ pub(crate) fn spawn_player(mut commands: Commands) {
     ));
 }
 
-/// Movimiento basico en el plano XZ con las flechas del teclado.
+/// Movimiento basico en el plano XZ con flechas o WASD.
 /// El movimiento es relativo a la orientacion de la camara (eje yaw).
 /// Ademas publica `CharacterMotion` para que el sistema de animaciones sepa
 /// cuando caminar, correr o quedarse en reposo.
@@ -83,16 +83,16 @@ fn move_player(
     }
 
     let mut input_dir = Vec3::ZERO;
-    if keys.pressed(KeyCode::ArrowUp) {
+    if keys.pressed(KeyCode::ArrowUp) || keys.pressed(KeyCode::KeyW) {
         input_dir.z -= 1.0;
     }
-    if keys.pressed(KeyCode::ArrowDown) {
+    if keys.pressed(KeyCode::ArrowDown) || keys.pressed(KeyCode::KeyS) {
         input_dir.z += 1.0;
     }
-    if keys.pressed(KeyCode::ArrowLeft) {
+    if keys.pressed(KeyCode::ArrowLeft) || keys.pressed(KeyCode::KeyA) {
         input_dir.x -= 1.0;
     }
-    if keys.pressed(KeyCode::ArrowRight) {
+    if keys.pressed(KeyCode::ArrowRight) || keys.pressed(KeyCode::KeyD) {
         input_dir.x += 1.0;
     }
 

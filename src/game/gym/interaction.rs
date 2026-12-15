@@ -144,6 +144,26 @@ impl MachinePhysicsConfig {
     }
 }
 
+/// Fase de la ejecución física que consume el sistema de animación.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MachineExercisePhase {
+    Preparing,
+    Effort,
+    Return,
+    Rest,
+}
+
+impl MachineExercisePhase {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Preparing => "preparación",
+            Self::Effort => "esfuerzo",
+            Self::Return => "retorno",
+            Self::Rest => "descanso",
+        }
+    }
+}
+
 /// Capacidad de fuerza configurable del avatar virtual.
 #[derive(Resource, Clone, Debug)]
 pub struct VirtualCharacterStrength {
@@ -567,6 +587,8 @@ pub struct MachinePhysicsState {
     pub effort: f32,
     pub over_capacity: bool,
     pub repetitions: u32,
+    pub phase: MachineExercisePhase,
+    pub phase_time: f32,
     last_progress: f32,
 }
 
@@ -584,6 +606,8 @@ impl MachinePhysicsState {
             effort: 0.0,
             over_capacity: false,
             repetitions: 0,
+            phase: MachineExercisePhase::Preparing,
+            phase_time: 0.0,
             last_progress: progress,
         }
     }
@@ -604,6 +628,7 @@ impl MachinePhysicsState {
     ) {
         let dt = delta_seconds.clamp(0.0001, 0.1);
         let config = spec.physics;
+        self.phase_time += dt;
         let capacity = strength.capacity_for(config.strength_group).max(0.0);
         let load_force = spec.resistance_newtons(loadout.confirmed_load_kg).max(0.0);
         let gravity_force = load_force * config.gravity_scale.max(0.0);
@@ -614,7 +639,12 @@ impl MachinePhysicsState {
         self.resistance_force_n = resistance_force;
         self.over_capacity = resistance_force > capacity + 0.01;
 
-        let target_effort = effort_input.clamp(0.0, 1.0);
+        let preparing = self.phase == MachineExercisePhase::Preparing;
+        let target_effort = if preparing && self.phase_time < 0.35 {
+            0.0
+        } else {
+            effort_input.clamp(0.0, 1.0)
+        };
         self.effort = approach(
             self.effort,
             target_effort,
@@ -644,6 +674,19 @@ impl MachinePhysicsState {
             && self.progress >= config.joint_limits.y - 0.002
         {
             self.repetitions = self.repetitions.saturating_add(1);
+        }
+        let next_phase = if preparing && self.phase_time < 0.35 {
+            MachineExercisePhase::Preparing
+        } else if effort_input > 0.01 {
+            MachineExercisePhase::Effort
+        } else if self.velocity < -0.01 || self.progress > config.joint_limits.x + 0.01 {
+            MachineExercisePhase::Return
+        } else {
+            MachineExercisePhase::Rest
+        };
+        if next_phase != self.phase {
+            self.phase = next_phase;
+            self.phase_time = 0.0;
         }
         self.last_progress = previous;
     }
@@ -1359,10 +1402,11 @@ fn update_machine_info_panel(
             spec.resistance_newtons(loadout.selected_load_kg),
         );
         Some(format!(
-            "{base}\nFisica: fuerza {:.0} N | resistencia {:.0} N | capacidad {:.0} N\nVelocidad: {:.2} | Aceleracion: {:.2} | Limites articulares: {:.0}-{:.0}%\nRepeticiones: {}{}\nTAB: seleccionar | ENTER: confirmar | SPACE: aplicar fuerza",
+            "{base}\nFisica: fuerza {:.0} N | resistencia {:.0} N | capacidad {:.0} N\nFase: {} | Velocidad: {:.2} | Aceleracion: {:.2}\nLimites articulares: {:.0}-{:.0}% | Repeticiones: {}{}\nTAB: seleccionar | ENTER: confirmar | SPACE: aplicar fuerza",
             physics.applied_force_n,
             physics.resistance_force_n,
             physics.capacity_force_n,
+            physics.phase.label(),
             physics.velocity,
             physics.acceleration,
             spec.physics.joint_limits.x * 100.0,
@@ -1632,6 +1676,32 @@ mod tests {
     }
 
     #[test]
+    fn exercise_phases_follow_preparation_effort_and_return() {
+        let spec = MachineSpec::for_pose(CharacterPose::ChestPress);
+        let mut loadout = MachineLoadout::from_spec(&spec);
+        loadout.select_load(&spec, 20.0);
+        loadout.confirm(&spec);
+        let strength = VirtualCharacterStrength::default();
+        let mut physics = MachinePhysicsState::new(&spec);
+
+        physics.step(&spec, &loadout, &strength, 0.0, 0.10);
+        assert_eq!(physics.phase, MachineExercisePhase::Preparing);
+        physics.step(&spec, &loadout, &strength, 0.0, 0.10);
+        physics.step(&spec, &loadout, &strength, 0.0, 0.10);
+        physics.step(&spec, &loadout, &strength, 0.0, 0.10);
+        assert_eq!(physics.phase, MachineExercisePhase::Rest);
+
+        for _ in 0..45 {
+            physics.step(&spec, &loadout, &strength, 1.0, 1.0 / 60.0);
+        }
+        assert_eq!(physics.phase, MachineExercisePhase::Effort);
+        assert!(physics.progress > spec.physics.joint_limits.x);
+
+        physics.step(&spec, &loadout, &strength, 0.0, 1.0 / 60.0);
+        assert_eq!(physics.phase, MachineExercisePhase::Return);
+    }
+
+    #[test]
     fn lighter_load_reaches_higher_speed_than_heavier_load() {
         let spec = MachineSpec::for_pose(CharacterPose::ChestPress);
         let strength = VirtualCharacterStrength::default();
@@ -1644,7 +1714,7 @@ mod tests {
         let mut light_physics = MachinePhysicsState::new(&spec);
         let mut heavy_physics = MachinePhysicsState::new(&spec);
 
-        for _ in 0..90 {
+        for _ in 0..45 {
             light_physics.step(&spec, &light, &strength, 1.0, 1.0 / 60.0);
             heavy_physics.step(&spec, &heavy, &strength, 1.0, 1.0 / 60.0);
         }

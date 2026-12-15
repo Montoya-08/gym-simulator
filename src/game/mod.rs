@@ -76,7 +76,7 @@ fn spawn_ui_hints(mut commands: Commands, ui_font: Res<UiFont>) {
                 },
             ),
             TextSection::new(
-                "Flechas: mover | Shift: correr | C: hombre/mujer\n",
+                "Flechas/WASD: mover | Shift: correr | C: hombre/mujer\n",
                 TextStyle {
                     font: font.clone(),
                     font_size: 16.0,

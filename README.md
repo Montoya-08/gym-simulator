@@ -35,7 +35,7 @@ interactivos por máquina.
 
 ## Controles
 
-- **Flechas (`↑` `↓` `←` `→`)**: mover al personaje controlado
+- **Flechas (`↑` `↓` `←` `→`) o `WASD`**: mover al personaje controlado
 - **Shift**: correr
 - **Clic izquierdo (mantenido) + arrastrar**: rotar cámara orbital
 - **Rueda del mouse**: acercar / alejar zoom (permite ver el edificio completo por fuera)
@@ -61,6 +61,18 @@ no una medición biomecánica humana real.
 
 La prensa de pecho y la prensa de piernas incluyen pruebas unitarias de avance
 por fuerza, velocidad variable, límites de recorrido y detección de sobrecarga.
+
+## Animación, biomecánica de gameplay e IK
+
+Los personajes usan un rig procedural de 22 huesos con clips de preparación y
+ejercicio. Durante una estación activa, una IK procedural de dos huesos ajusta
+hombro y codo para mantener cada mano en su punto de agarre; la entrada y salida
+de la IK se suavizan para evitar saltos. La velocidad del clip cambia según la
+fase física, mientras el torso incorpora respiración, contracción durante el
+esfuerzo y relajación durante el retorno/descanso.
+
+La postura y la IK son una simulación de gameplay configurable. No se presentan
+como mediciones biomecánicas humanas reales.
 
 ## Verificación
 
