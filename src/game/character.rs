@@ -29,6 +29,7 @@ use bevy::transform::TransformSystem;
 use crate::game::gym::interaction::{
     MachineExercisePhase, MachineGripPoint, MachineInteraction, MachinePhysicsState,
 };
+use crate::game::{GameUiState, UiScreen};
 use crate::game::player::Player;
 
 // ---------------------------------------------------------------------------
@@ -3054,7 +3055,11 @@ fn character_input(
     mut selection: ResMut<CharacterSelection>,
     keys: Res<ButtonInput<KeyCode>>,
     interaction: Res<MachineInteraction>,
+    ui: Res<GameUiState>,
 ) {
+    if ui.screen != UiScreen::Playing {
+        return;
+    }
     if keys.just_pressed(KeyCode::KeyC) && interaction.using.is_none() {
         selection.gender = match selection.gender {
             CharacterGender::Male => CharacterGender::Female,

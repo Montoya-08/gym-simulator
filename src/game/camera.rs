@@ -1,6 +1,7 @@
 ﻿use bevy::input::mouse::{MouseMotion, MouseWheel};
 use bevy::prelude::*;
 
+use crate::game::{GameUiState, UiScreen};
 use crate::game::player::Player;
 
 /// Marcador de la camara principal en tercera persona.
@@ -72,9 +73,15 @@ fn spawn_camera(mut commands: Commands, settings: Res<ThirdPersonCameraSettings>
 fn orbit_camera_input(
     mut settings: ResMut<ThirdPersonCameraSettings>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
+    ui: Res<GameUiState>,
     mut motion_evr: EventReader<MouseMotion>,
     mut wheel_evr: EventReader<MouseWheel>,
 ) {
+    if ui.screen != UiScreen::Playing {
+        motion_evr.clear();
+        wheel_evr.clear();
+        return;
+    }
     // Rotacion solo mientras se mantiene el boton izquierdo.
     if mouse_buttons.pressed(MouseButton::Left) {
         for ev in motion_evr.read() {

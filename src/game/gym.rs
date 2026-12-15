@@ -42,10 +42,11 @@ impl Plugin for GymPlugin {
         app.init_resource::<GymObstacles>()
             .init_resource::<MachineInteraction>()
             .add_plugins(InteractionPlugin)
+            .add_systems(Startup, spawn_gym_shell)
             .add_systems(
                 Startup,
                 (
-                    spawn_gym_shell,
+                    apply_deferred,
                     spawn_gym_exterior,
                     spawn_zone_floors,
                     equipment::spawn_equipment,
@@ -53,7 +54,8 @@ impl Plugin for GymPlugin {
                     spawn_signage,
                     spawn_model_import_anchor,
                 )
-                    .chain(),
+                    .chain()
+                    .after(spawn_gym_shell),
             );
     }
 }

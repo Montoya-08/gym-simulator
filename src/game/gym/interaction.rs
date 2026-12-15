@@ -10,7 +10,7 @@ use std::f32::consts::FRAC_PI_2;
 use bevy::prelude::*;
 
 use super::materials::GymMaterials;
-use crate::game::UiFont;
+use crate::game::{GameUiState, UiFont, UiScreen};
 use crate::game::character::{CharacterPose, CharacterSelection};
 use crate::game::player::Player;
 
@@ -1074,11 +1074,17 @@ fn detect_nearby_interaction_points(
 /// proximidad. Es útil cuando dos estaciones comparten pasillo.
 fn cycle_machine_selection(
     keys: Res<ButtonInput<KeyCode>>,
+    mut ui: ResMut<GameUiState>,
     mut interaction: ResMut<MachineInteraction>,
     player_q: Query<&Transform, (With<Player>, Without<InteractionPoint>)>,
     points_q: Query<(Entity, &Transform, &InteractionPoint), Without<Player>>,
 ) {
-    if !keys.just_pressed(KeyCode::Tab)
+    if ui.screen != UiScreen::Playing && ui.screen != UiScreen::ExerciseMenu {
+        return;
+    }
+    let requested_by_menu = ui.request_machine_cycle;
+    ui.request_machine_cycle = false;
+    if !keys.just_pressed(KeyCode::Tab) && !requested_by_menu
         || interaction.using.is_some()
         || interaction.configuring.is_some()
     {
@@ -1111,11 +1117,12 @@ fn cycle_machine_selection(
 fn update_weight_picker(
     mut commands: Commands,
     ui_font: Res<UiFont>,
+    ui: Res<GameUiState>,
     interaction: Res<MachineInteraction>,
     specs_q: Query<&MachineSpec>,
     mut panel_q: Query<(Entity, &WeightPickerPanel, &mut Visibility)>,
 ) {
-    let Some(machine) = interaction.configuring else {
+    let Some(machine) = interaction.configuring.filter(|_| ui.screen == UiScreen::Playing) else {
         for (_, _, mut visibility) in &mut panel_q {
             *visibility = Visibility::Hidden;
         }
@@ -1159,7 +1166,7 @@ fn update_weight_picker(
                 TextStyle {
                     font: font.clone(),
                     font_size: 19.0,
-                    color: Color::srgb(1.0, 0.90, 0.30),
+                    color: Color::srgb(0.25, 0.95, 0.52),
                 },
             ));
             panel
@@ -1248,7 +1255,7 @@ fn update_weight_picker_buttons(
             continue;
         }
         *background = if (button.load_kg - loadout.selected_load_kg).abs() < 0.01 {
-            Color::srgb(0.82, 0.46, 0.10).into()
+            Color::srgb(0.18, 0.75, 0.38).into()
         } else {
             Color::srgb(0.14, 0.22, 0.28).into()
         };
@@ -1291,11 +1298,14 @@ fn update_machine_weight_visuals(
 fn update_interaction_prompt(
     mut commands: Commands,
     ui_font: Res<UiFont>,
+    ui: Res<GameUiState>,
     interaction: Res<MachineInteraction>,
     points_q: Query<&InteractionPoint>,
     mut prompt_q: Query<(&mut Text, &mut Visibility), With<InteractionPrompt>>,
 ) {
-    let prompt_message = if let Some(using_entity) = interaction.using {
+    let prompt_message = if ui.screen != UiScreen::Playing {
+        String::new()
+    } else if let Some(using_entity) = interaction.using {
         points_q
             .get(using_entity)
             .map(|p| format!("SPACE: aplicar fuerza | E - Bajar de {} ({})", p.label, "en ejercicio"))
@@ -1357,6 +1367,7 @@ fn update_interaction_prompt(
 fn update_machine_info_panel(
     mut commands: Commands,
     ui_font: Res<UiFont>,
+    ui: Res<GameUiState>,
     interaction: Res<MachineInteraction>,
     points_q: Query<&InteractionPoint>,
     specs_q: Query<&MachineSpec>,
@@ -1364,7 +1375,9 @@ fn update_machine_info_panel(
     physics_q: Query<&MachinePhysicsState>,
     mut panel_q: Query<(&mut Text, &mut Visibility), With<MachineInfoPanel>>,
 ) {
-    let selected = interaction.selected.or(interaction.nearby);
+    let selected = (ui.screen == UiScreen::Playing)
+        .then(|| interaction.selected.or(interaction.nearby))
+        .flatten();
     let panel_message = selected.and_then(|entity| {
         let point = points_q.get(entity).ok()?;
         let spec = specs_q.get(entity).ok()?;
@@ -1453,6 +1466,7 @@ fn update_machine_info_panel(
 /// Gestiona subir/bajar de la máquina al pulsar `E`.
 fn handle_machine_interaction(
     keys: Res<ButtonInput<KeyCode>>,
+    ui: Res<GameUiState>,
     mut interaction: ResMut<MachineInteraction>,
     mut selection: ResMut<CharacterSelection>,
     mut player_q: Query<&mut Transform, (With<Player>, Without<InteractionPoint>)>,
@@ -1462,6 +1476,9 @@ fn handle_machine_interaction(
     mut physics_q: Query<&mut MachinePhysicsState>,
     mut parts_q: Query<(&MachineAnimatedPart, &mut Transform), (Without<Player>, Without<InteractionPoint>)>,
 ) {
+    if ui.screen != UiScreen::Playing {
+        return;
+    }
     let Ok(mut player_transform) = player_q.get_single_mut() else {
         return;
     };
@@ -1530,12 +1547,16 @@ fn handle_machine_interaction(
 fn simulate_active_machine_physics(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
+    ui: Res<GameUiState>,
     mut interaction: ResMut<MachineInteraction>,
     strength: Res<VirtualCharacterStrength>,
     specs_q: Query<&MachineSpec>,
     mut loadouts_q: Query<&mut MachineLoadout>,
     mut physics_q: Query<&mut MachinePhysicsState>,
 ) {
+    if ui.screen != UiScreen::Playing {
+        return;
+    }
     let Some(used_machine) = interaction.using else {
         return;
     };

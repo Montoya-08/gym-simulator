@@ -3,6 +3,7 @@
 use crate::game::character::{CharacterMotion, MALE_START_POSITION};
 use crate::game::gym::GymObstacles;
 use crate::game::gym::interaction::MachineInteraction;
+use crate::game::{GameUiState, UiScreen};
 
 /// Marcador del jugador controlable. Se transfiere entre los dos avatares
 /// cuando se pulsa `C`; el sistema de camara y este modulo siguen leyendo el
@@ -66,10 +67,17 @@ fn move_player(
     mut player_q: Query<(&mut Transform, &mut CharacterMotion), With<Player>>,
     obstacles: Res<GymObstacles>,
     interaction: Res<MachineInteraction>,
+    ui: Res<GameUiState>,
 ) {
     let Ok((mut player_transform, mut motion)) = player_q.get_single_mut() else {
         return;
     };
+    if ui.screen != UiScreen::Playing {
+        motion.moving = false;
+        motion.running = false;
+        motion.speed = 0.0;
+        return;
+    }
     let Ok(camera_transform) = camera_q.get_single() else {
         return;
     };

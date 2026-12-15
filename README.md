@@ -46,7 +46,19 @@ interactivos por máquina.
 - **`SPACE` (mantener)**: aplicar fuerza al mecanismo; al soltar, la resistencia,
   el retorno y la amortiguación desaceleran el movimiento
 - **`C`**: alternar entre el personaje masculino y femenino
-- **`ESC`**: salir
+- **`M`**: abrir el menú de ejercicios durante la partida
+- **`N`**: avanzar la serie activa durante un ejercicio
+- **`ENTER`** en el menú principal: comenzar
+- **`ESC`**: abrir/cerrar pausa; desde el menú principal, salir
+
+## Interfaz de usuario
+
+El flujo de interfaz incluye menú principal, selección de personaje, menú de
+ejercicios, selector de máquina y pausa. Durante la partida se muestra un HUD
+oscuro con acentos verdes que contiene la máquina activa, carga, repeticiones,
+series, temporizador, fuerza aplicada y barras de resistencia/fuerza. La
+selección manual de peso existente continúa abriéndose con `E` y se confirma
+con `ENTER`.
 
 ## Fuerza y físicas de las máquinas
 
