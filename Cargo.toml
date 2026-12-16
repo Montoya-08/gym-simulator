@@ -8,6 +8,10 @@ authors = ["Gym Simulator Team"]
 [dependencies]
 bevy = { version = "0.14.2", default-features = true }
 
+# Serializacion para persistencia de rutinas e historial de sesiones (JSON).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
 # Optimizacion ligera en debug para que Bevy sea jugable durante desarrollo.
 [profile.dev]
 opt-level = 1

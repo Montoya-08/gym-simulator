@@ -7,6 +7,8 @@ pub mod gym;
 
 pub mod lighting;
 pub mod player;
+pub mod workout;
+pub mod workout_ui;
 
 use camera::CameraPlugin;
 use character::{CharacterGender, CharacterPlugin, CharacterSelection};
@@ -17,7 +19,14 @@ use gym::interaction::{
 use gym::GymPlugin;
 use lighting::LightingPlugin;
 use player::PlayerPlugin;
-
+use workout::{ActiveWorkout, PendingRoutine, WorkoutHistory, WorkoutLibrary, WorkoutPlugin};
+use workout_ui::{
+    build_history_ui, build_routine_create_ui, build_routine_library_ui, handle_add_exercise,
+    handle_adjust_rest, handle_adjust_reps, handle_adjust_sets, handle_adjust_weight,
+    handle_delete_routine_ui, handle_muscle_group_filter, handle_remove_exercise,
+    handle_save_routine_ui, handle_screen_navigation,
+    spawn_workout_panels, update_routine_hud,
+};
 /// Fuente UI con soporte completo de caracteres en español (tildes y ñ).
 #[derive(Resource, Clone)]
 pub struct UiFont(pub Handle<Font>);
@@ -29,6 +38,9 @@ pub enum UiScreen {
     ExerciseMenu,
     Playing,
     Paused,
+    RoutineLibrary,
+    RoutineCreate,
+    WorkoutHistory,
 }
 
 #[derive(Resource)]
@@ -106,11 +118,16 @@ impl Plugin for GamePlugin {
             PlayerPlugin,
             CharacterPlugin,
             CameraPlugin,
+            WorkoutPlugin,
         ))
         .init_resource::<GameUiState>()
         .init_resource::<WorkoutSession>()
+        .init_resource::<PendingRoutine>()
+        .init_resource::<WorkoutLibrary>()
+        .init_resource::<WorkoutHistory>()
+        .init_resource::<ActiveWorkout>()
         .add_systems(PreStartup, load_ui_font)
-        .add_systems(Startup, (spawn_ui_hints, spawn_game_ui).chain())
+        .add_systems(Startup, (spawn_ui_hints, spawn_game_ui, spawn_workout_panels).chain())
         .add_systems(
             Update,
             (
@@ -121,6 +138,33 @@ impl Plugin for GamePlugin {
                 update_exercise_menu_status,
                 update_workout_session,
                 update_workout_hud,
+            )
+                .chain(),
+        )
+        .add_systems(
+            Update,
+            (
+                build_routine_library_ui,
+                build_routine_create_ui,
+                build_history_ui,
+                update_routine_hud,
+            )
+                .chain(),
+        )
+        .add_systems(
+            Update,
+            (
+                workout_ui::handle_ui_actions,
+                handle_screen_navigation,
+                handle_muscle_group_filter,
+                handle_add_exercise,
+                handle_remove_exercise,
+                handle_adjust_sets,
+                handle_adjust_reps,
+                handle_adjust_rest,
+                handle_adjust_weight,
+                handle_save_routine_ui,
+                handle_delete_routine_ui,
             )
                 .chain(),
         );
@@ -276,6 +320,8 @@ fn spawn_main_menu(parent: &mut ChildBuilder, font: Handle<Font>) {
                 "MENÚ DE EJERCICIOS",
                 font.clone(),
             );
+            spawn_menu_button(panel, UiAction::OpenExercises, "RUTINAS DE ENTRENAMIENTO", font.clone());
+            spawn_menu_button(panel, UiAction::OpenExercises, "HISTORIAL DE SESIONES", font.clone());
             spawn_menu_button(panel, UiAction::Quit, "SALIR", font);
         });
 }
@@ -588,7 +634,7 @@ fn handle_ui_shortcuts(
             }
             UiScreen::Playing => ui.screen = UiScreen::Paused,
             UiScreen::Paused => ui.screen = UiScreen::Playing,
-            UiScreen::CharacterSelect | UiScreen::ExerciseMenu => {
+            UiScreen::CharacterSelect | UiScreen::ExerciseMenu | UiScreen::RoutineLibrary | UiScreen::RoutineCreate | UiScreen::WorkoutHistory => {
                 ui.screen = UiScreen::MainMenu
             }
         }

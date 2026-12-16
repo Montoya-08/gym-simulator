@@ -16,6 +16,8 @@
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use bevy::animation::prelude::AnimationTransitions;
 use bevy::animation::{animate_targets, AnimationTarget, AnimationTargetId};
 use bevy::prelude::*;
@@ -133,7 +135,7 @@ impl CharacterGender {
 }
 
 /// Poses y ejercicios biomecánicos reales disponibles para los personajes.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum CharacterPose {
     Idle,
     Walk,

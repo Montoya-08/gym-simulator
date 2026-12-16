@@ -7,6 +7,8 @@
 
 use std::f32::consts::FRAC_PI_2;
 
+use serde::{Deserialize, Serialize};
+
 use bevy::prelude::*;
 
 use super::materials::GymMaterials;
@@ -195,7 +197,7 @@ impl VirtualCharacterStrength {
 }
 
 /// Sistema físico de carga de una estación.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MachineLoadSystem {
     PlateLoaded,
     SelectorStack,
