@@ -7,6 +7,7 @@ pub mod gym;
 
 pub mod lighting;
 pub mod player;
+pub mod progression;
 pub mod workout;
 pub mod workout_ui;
 
@@ -19,6 +20,7 @@ use gym::interaction::{
 use gym::GymPlugin;
 use lighting::LightingPlugin;
 use player::PlayerPlugin;
+use progression::{PlayerProfile, ProgressionPlugin, ProgressionStats};
 use workout::{ActiveWorkout, PendingRoutine, WorkoutHistory, WorkoutLibrary, WorkoutPlugin};
 use workout_ui::{
     build_history_ui, build_routine_create_ui, build_routine_library_ui, handle_add_exercise,
@@ -119,6 +121,7 @@ impl Plugin for GamePlugin {
             CharacterPlugin,
             CameraPlugin,
             WorkoutPlugin,
+            ProgressionPlugin,
         ))
         .init_resource::<GameUiState>()
         .init_resource::<WorkoutSession>()
@@ -126,6 +129,8 @@ impl Plugin for GamePlugin {
         .init_resource::<WorkoutLibrary>()
         .init_resource::<WorkoutHistory>()
         .init_resource::<ActiveWorkout>()
+        .init_resource::<PlayerProfile>()
+        .init_resource::<ProgressionStats>()
         .add_systems(PreStartup, load_ui_font)
         .add_systems(Startup, (spawn_ui_hints, spawn_game_ui, spawn_workout_panels).chain())
         .add_systems(

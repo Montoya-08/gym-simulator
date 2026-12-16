@@ -119,8 +119,9 @@ const JOINT_PARENTS: [Option<usize>; 22] = [
 // Tipos publicos
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum CharacterGender {
+    #[default]
     Male,
     Female,
 }
