@@ -8,6 +8,7 @@ pub mod gym;
 pub mod lighting;
 pub mod player;
 pub mod progression;
+pub mod audio;
 pub mod workout;
 pub mod workout_ui;
 
@@ -21,6 +22,7 @@ use gym::GymPlugin;
 use lighting::LightingPlugin;
 use player::PlayerPlugin;
 use progression::{PlayerProfile, ProgressionPlugin, ProgressionStats};
+use audio::AudioPlugin;
 use workout::{ActiveWorkout, PendingRoutine, WorkoutHistory, WorkoutLibrary, WorkoutPlugin};
 use workout_ui::{
     build_history_ui, build_routine_create_ui, build_routine_library_ui, handle_add_exercise,
@@ -122,6 +124,7 @@ impl Plugin for GamePlugin {
             CameraPlugin,
             WorkoutPlugin,
             ProgressionPlugin,
+            AudioPlugin,
         ))
         .init_resource::<GameUiState>()
         .init_resource::<WorkoutSession>()
