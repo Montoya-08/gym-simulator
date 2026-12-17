@@ -289,6 +289,8 @@ struct CharacterIkState {
     weight: f32,
     left_target: Vec3,
     right_target: Vec3,
+    left_rot: Quat,
+    right_rot: Quat,
     breath_phase: f32,
     contraction: f32,
 }
@@ -3262,6 +3264,7 @@ fn solve_two_bone_ik(
     elbow: Vec3,
     hand: Vec3,
     target: Vec3,
+    pole_vector: Vec3,
 ) -> Option<(Vec3, Vec3)> {
     let upper_length = start.distance(elbow);
     let lower_length = elbow.distance(hand);
@@ -3280,12 +3283,16 @@ fn solve_two_bone_ik(
     let distance = raw_distance.clamp(min_distance, max_distance);
     let target = start + direction * distance;
 
+    // Pole vector: keep elbow pointing naturally (back/down relative to arm)
     let line_projection = (elbow - start).dot(direction);
     let mut bend = elbow - (start + direction * line_projection);
     if bend.length_squared() < 0.000001 {
-        bend = Vec3::Y.cross(direction);
+        bend = pole_vector - direction * pole_vector.dot(direction);
         if bend.length_squared() < 0.000001 {
-            bend = Vec3::Z.cross(direction);
+            bend = Vec3::Y.cross(direction);
+            if bend.length_squared() < 0.000001 {
+                bend = Vec3::Z.cross(direction);
+            }
         }
     }
     let bend_direction = bend.normalize();
@@ -3301,13 +3308,17 @@ fn solve_arm_rotations(
     upper_index: usize,
     lower_index: usize,
     hand_index: usize,
-    target: Vec3,
+    target_pos: Vec3,
+    target_rot: Quat,
+    pole_vector: Vec3,
     world: &[IkWorldPose],
-) -> Option<(Quat, Quat)> {
+) -> Option<(Quat, Quat, Quat)> {
     let upper_start = world[upper_index].translation;
     let elbow = world[lower_index].translation;
     let hand = world[hand_index].translation;
-    let (target_elbow, target_hand) = solve_two_bone_ik(upper_start, elbow, hand, target)?;
+    let shoulder_rot = world[shoulder_index].rotation;
+
+    let (target_elbow, target_hand) = solve_two_bone_ik(upper_start, elbow, hand, target_pos, pole_vector)?;
     let current_upper_direction = (elbow - upper_start).normalize();
     let desired_upper_direction = (target_elbow - upper_start).normalize();
     let current_lower_direction = (hand - elbow).normalize();
@@ -3319,15 +3330,21 @@ fn solve_arm_rotations(
     let desired_lower_world =
         Quat::from_rotation_arc(current_lower_direction, desired_lower_direction)
             * world[lower_index].rotation;
-    let upper_local = world[shoulder_index].rotation.inverse() * desired_upper_world;
+
+    // Shoulder: rotate upper arm naturally toward target
+    let upper_local = shoulder_rot.inverse() * desired_upper_world;
+    // Forearm: relative rotation from upper arm
     let lower_local = desired_upper_world.inverse() * desired_lower_world;
-    Some((upper_local, lower_local))
+    // Hand twist: align forearm end with grip rotation
+    let hand_local = desired_lower_world.inverse() * target_rot;
+
+    Some((upper_local, lower_local, hand_local))
 }
 
 fn grip_targets(
     machine: Entity,
     grips_q: &Query<(&MachineGripPoint, &GlobalTransform)>,
-) -> Option<(Vec3, Vec3)> {
+) -> Option<(Vec3, Vec3, Quat, Quat)> {
     let mut grips: Vec<(usize, Vec3, Quat)> = grips_q
         .iter()
         .filter(|(grip, _)| grip.machine == machine)
@@ -3340,9 +3357,11 @@ fn grip_targets(
     let first = grips.first()?;
     if grips.len() == 1 {
         let axis = first.2 * Vec3::X;
-        Some((first.1 + axis * 0.18, first.1 - axis * 0.18))
+        let left = first.1 + axis * 0.18;
+        let right = first.1 - axis * 0.18;
+        Some((left, right, first.2, first.2))
     } else {
-        Some((grips[1].1, first.1))
+        Some((grips[1].1, first.1, grips[1].2, first.2))
     }
 }
 
@@ -3368,19 +3387,29 @@ fn apply_exercise_ik(
     let targets = active_machine.and_then(|machine| grip_targets(machine, &grips_q));
     let physics = active_machine.and_then(|machine| physics_q.get(machine).ok());
 
+    // Pole vectors: elbows point backward relative to character facing
+    let pole_left = Vec3::new(-0.5, -0.3, -1.0).normalize();
+    let pole_right = Vec3::new(0.5, -0.3, -1.0).normalize();
+
     for (rig_joints, rig_global, parent, mut ik) in &mut rigs_q {
         let active = player.is_some_and(|player| parent.get() == player) && targets.is_some();
-        let target_weight = if active { 1.0 } else { 0.0 };
-        ik.weight = move_towards(ik.weight, target_weight, time.delta_seconds() * 2.8);
-        if let Some((left, right)) = targets.filter(|_| active) {
-            ik.left_target = left;
-            ik.right_target = right;
-        }
+        // Snap IK weight instantly when attaching/detaching to avoid arm deformation
+        ik.weight = if active { 1.0 } else { move_towards(ik.weight, 0.0, time.delta_seconds() * 4.0) };
+
+        // Ease the IK blend so motion is smooth but snaps fully when engaged
+        let w = if ik.weight > 0.999 { 1.0 } else { ik.weight * ik.weight * (3.0 - 2.0 * ik.weight) };
 
         if ik.weight < 0.001 {
             ik.contraction = move_towards(ik.contraction, 0.0, time.delta_seconds() * 4.0);
             continue;
         }
+        if let Some((left_pos, right_pos, left_rot, right_rot)) = targets.filter(|_| active) {
+            ik.left_target = left_pos;
+            ik.right_target = right_pos;
+            ik.left_rot = left_rot;
+            ik.right_rot = right_rot;
+        }
+
         let mut locals = {
             let local_q = transforms.p0();
             let Some(locals) = rig_joints
@@ -3430,14 +3459,22 @@ fn apply_exercise_ik(
 
         let left_hand = world[J_HAND_L].translation;
         let right_hand = world[J_HAND_R].translation;
-        let left_target = left_hand.lerp(ik.left_target, ik.weight);
-        let right_target = right_hand.lerp(ik.right_target, ik.weight);
+        let left_rot_target = ik.left_rot;
+        let right_rot_target = ik.right_rot;
+        // IK muy sutil: solo corrección leve de posición de manos, sin tocar
+        // hombro ni codo para preservar las animaciones de clip (más realistas).
+        let hand_correction = 0.25;
+        let left_target = left_hand.lerp(ik.left_target, hand_correction * w);
+        let right_target = right_hand.lerp(ik.right_target, hand_correction * w);
+
         let left_rotations = solve_arm_rotations(
             J_SHOULDER_L,
             J_UPPER_ARM_L,
             J_LOWER_ARM_L,
             J_HAND_L,
             left_target,
+            left_rot_target,
+            pole_left,
             &world,
         );
         let right_rotations = solve_arm_rotations(
@@ -3446,24 +3483,35 @@ fn apply_exercise_ik(
             J_LOWER_ARM_R,
             J_HAND_R,
             right_target,
+            right_rot_target,
+            pole_right,
             &world,
         );
 
         let mut local_q = transforms.p1();
-        if let Some((upper, lower)) = left_rotations {
+        if let Some((upper, lower, hand)) = left_rotations {
+            // Mezclar suavemente: 70% animación de clip, 30% corrección IK
+            let blend = 0.30;
             if let Ok(mut transform) = local_q.get_mut(rig_joints.entities[J_UPPER_ARM_L]) {
-                transform.rotation = upper;
+                transform.rotation = transform.rotation.slerp(upper, blend);
             }
             if let Ok(mut transform) = local_q.get_mut(rig_joints.entities[J_LOWER_ARM_L]) {
-                transform.rotation = lower;
+                transform.rotation = transform.rotation.slerp(lower, blend);
+            }
+            if let Ok(mut transform) = local_q.get_mut(rig_joints.entities[J_HAND_L]) {
+                transform.rotation = transform.rotation.slerp(hand, blend);
             }
         }
-        if let Some((upper, lower)) = right_rotations {
+        if let Some((upper, lower, hand)) = right_rotations {
+            let blend = 0.30;
             if let Ok(mut transform) = local_q.get_mut(rig_joints.entities[J_UPPER_ARM_R]) {
-                transform.rotation = upper;
+                transform.rotation = transform.rotation.slerp(upper, blend);
             }
             if let Ok(mut transform) = local_q.get_mut(rig_joints.entities[J_LOWER_ARM_R]) {
-                transform.rotation = lower;
+                transform.rotation = transform.rotation.slerp(lower, blend);
+            }
+            if let Ok(mut transform) = local_q.get_mut(rig_joints.entities[J_HAND_R]) {
+                transform.rotation = transform.rotation.slerp(hand, blend);
             }
         }
     }

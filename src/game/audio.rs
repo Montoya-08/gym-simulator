@@ -16,7 +16,7 @@ use bevy::audio::{AudioSource, PlaybackSettings, Volume};
 use bevy::prelude::*;
 
 /// Frecuencia de muestreo usada para todos los sonidos generados.
-const SAMPLE_RATE: u32 = 22_050;
+const SAMPLE_RATE: u32 = 44_100;
 
 /// Directorio de sonidos dentro de assets/.
 const AUDIO_DIR: &str = "assets/audio";
@@ -199,7 +199,7 @@ fn generate_weight_drop_wav() -> Vec<u8> {
 
         // Impacto inicial: ruido de corta duración.
         if i < noise_burst_samples {
-            let noise = ((i as u32 * 2654435761u32).wrapping_mul(987654321) % 1000) as f32 / 500.0 - 1.0;
+            let noise = ((i as u64 * 2654435761u64).wrapping_mul(987654321) % 1000) as f32 / 500.0 - 1.0;
             sample += noise * decay * 8000.0;
         }
 
@@ -318,8 +318,8 @@ fn generate_breath_wav() -> Vec<u8> {
         let breath_env = ((t * 2.5).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
 
         // Ruido rosa aproximado para el sonido de aire.
-        let noise = ((i as u32 * 1664525u32).wrapping_add(1013904223) % 1000) as f32 / 500.0 - 1.0;
-        let prev_noise = (((i as u32).wrapping_add(1) * 1664525u32).wrapping_add(1013904223) % 1000) as f32 / 500.0 - 1.0;
+        let noise = ((i as u64 * 1664525u64).wrapping_add(1013904223) % 1000) as f32 / 500.0 - 1.0;
+        let prev_noise = (((i as u64).wrapping_add(1) * 1664525u64).wrapping_add(1013904223) % 1000) as f32 / 500.0 - 1.0;
         let pinkish = (noise + prev_noise) * 0.5;
 
         let sample = pinkish * breath_env * 3000.0;

@@ -1081,7 +1081,7 @@ fn cycle_machine_selection(
     player_q: Query<&Transform, (With<Player>, Without<InteractionPoint>)>,
     points_q: Query<(Entity, &Transform, &InteractionPoint), Without<Player>>,
 ) {
-    if ui.screen != UiScreen::Playing && ui.screen != UiScreen::ExerciseMenu {
+    if ui.screen != UiScreen::Playing {
         return;
     }
     let requested_by_menu = ui.request_machine_cycle;
@@ -1446,7 +1446,7 @@ fn update_machine_info_panel(
                 .with_style(Style {
                     position_type: PositionType::Absolute,
                     top: Val::Px(118.0),
-                    right: Val::Px(18.0),
+                    left: Val::Px(18.0),
                     max_width: Val::Px(340.0),
                     padding: UiRect::all(Val::Px(12.0)),
                     ..default()

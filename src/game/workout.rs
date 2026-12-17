@@ -389,7 +389,7 @@ fn equipment_for_pose(pose: CharacterPose) -> EquipmentType {
     }
 }
 
-fn muscle_for_pose(pose: CharacterPose) -> MuscleGroup {
+pub fn muscle_for_pose(pose: CharacterPose) -> MuscleGroup {
     match pose {
         CharacterPose::BenchPress
         | CharacterPose::ChestPress

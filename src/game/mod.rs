@@ -22,10 +22,9 @@ use gym::GymPlugin;
 use lighting::LightingPlugin;
 use player::PlayerPlugin;
 use progression::{PlayerProfile, ProgressionPlugin, ProgressionStats};
-use audio::AudioPlugin;
 use workout::{ActiveWorkout, PendingRoutine, WorkoutHistory, WorkoutLibrary, WorkoutPlugin};
 use workout_ui::{
-    build_history_ui, build_routine_create_ui, build_routine_library_ui, handle_add_exercise,
+    build_routine_create_ui, handle_add_exercise,
     handle_adjust_rest, handle_adjust_reps, handle_adjust_sets, handle_adjust_weight,
     handle_delete_routine_ui, handle_muscle_group_filter, handle_remove_exercise,
     handle_save_routine_ui, handle_screen_navigation,
@@ -39,12 +38,9 @@ pub struct UiFont(pub Handle<Font>);
 pub enum UiScreen {
     MainMenu,
     CharacterSelect,
-    ExerciseMenu,
     Playing,
     Paused,
-    RoutineLibrary,
     RoutineCreate,
-    WorkoutHistory,
 }
 
 #[derive(Resource)]
@@ -82,7 +78,6 @@ struct UiPanel {
 enum UiAction {
     Start,
     OpenCharacter,
-    OpenExercises,
     Resume,
     BackMain,
     SelectMale,
@@ -94,9 +89,6 @@ enum UiAction {
 
 #[derive(Component)]
 struct UiButtonLabel;
-
-#[derive(Component)]
-struct ExerciseMenuStatus;
 
 #[derive(Component)]
 struct WorkoutHud;
@@ -124,7 +116,7 @@ impl Plugin for GamePlugin {
             CameraPlugin,
             WorkoutPlugin,
             ProgressionPlugin,
-            AudioPlugin,
+            // AudioPlugin, // Temporarily disabled due to WAV format issues
         ))
         .init_resource::<GameUiState>()
         .init_resource::<WorkoutSession>()
@@ -143,7 +135,6 @@ impl Plugin for GamePlugin {
                 handle_ui_actions,
                 update_menu_button_styles,
                 update_ui_visibility,
-                update_exercise_menu_status,
                 update_workout_session,
                 update_workout_hud,
             )
@@ -152,9 +143,7 @@ impl Plugin for GamePlugin {
         .add_systems(
             Update,
             (
-                build_routine_library_ui,
                 build_routine_create_ui,
-                build_history_ui,
                 update_routine_hud,
             )
                 .chain(),
@@ -266,7 +255,6 @@ fn spawn_game_ui(mut commands: Commands, ui_font: Res<UiFont>) {
     commands.entity(root).with_children(|parent| {
         spawn_main_menu(parent, font.clone());
         spawn_character_menu(parent, font.clone());
-        spawn_exercise_menu(parent, font.clone());
         spawn_pause_menu(parent, font.clone());
         spawn_workout_hud(parent, font);
     });
@@ -324,13 +312,10 @@ fn spawn_main_menu(parent: &mut ChildBuilder, font: Handle<Font>) {
             );
             spawn_menu_button(
                 panel,
-                UiAction::OpenExercises,
-                "MENÚ DE EJERCICIOS",
-                font.clone(),
+                UiAction::Quit,
+                "SALIR",
+                font,
             );
-            spawn_menu_button(panel, UiAction::OpenExercises, "RUTINAS DE ENTRENAMIENTO", font.clone());
-            spawn_menu_button(panel, UiAction::OpenExercises, "HISTORIAL DE SESIONES", font.clone());
-            spawn_menu_button(panel, UiAction::Quit, "SALIR", font);
         });
 }
 
@@ -376,71 +361,6 @@ fn spawn_character_menu(parent: &mut ChildBuilder, font: Handle<Font>) {
         });
 }
 
-fn spawn_exercise_menu(parent: &mut ChildBuilder, font: Handle<Font>) {
-    parent
-        .spawn((
-            UiPanel {
-                screen: UiScreen::ExerciseMenu,
-            },
-            NodeBundle {
-                style: Style {
-                    width: Val::Px(620.0),
-                    padding: UiRect::all(Val::Px(30.0)),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                background_color: Color::srgba(0.015, 0.035, 0.045, 0.96).into(),
-                ..default()
-            },
-        ))
-        .with_children(|panel| {
-            panel.spawn(TextBundle::from_section(
-                "MENÚ DE EJERCICIOS",
-                TextStyle {
-                    font: font.clone(),
-                    font_size: 27.0,
-                    color: Color::srgb(0.25, 0.95, 0.52),
-                },
-            ));
-            panel.spawn(TextBundle::from_section(
-                "PECHO   ESPALDA   HOMBROS   BRAZOS   PIERNAS   CARDIO",
-                TextStyle {
-                    font: font.clone(),
-                    font_size: 14.0,
-                    color: Color::srgb(0.75, 0.82, 0.78),
-                },
-            ));
-            panel.spawn(TextBundle::from_section(
-                "Acércate a una máquina para ver su ficha y seleccionar la carga.",
-                TextStyle {
-                    font: font.clone(),
-                    font_size: 15.0,
-                    color: Color::srgb(0.65, 0.73, 0.68),
-                },
-            ));
-            panel.spawn((
-                ExerciseMenuStatus,
-                TextBundle::from_section(
-                    "Máquina seleccionada: ninguna",
-                    TextStyle {
-                        font: font.clone(),
-                        font_size: 16.0,
-                        color: Color::srgb(0.25, 0.95, 0.52),
-                    },
-                ),
-            ));
-            spawn_menu_button(
-                panel,
-                UiAction::CycleMachine,
-                "SELECCIONAR SIGUIENTE MÁQUINA (TAB)",
-                font.clone(),
-            );
-            spawn_menu_button(panel, UiAction::Continue, "VOLVER AL GIMNASIO", font.clone());
-            spawn_menu_button(panel, UiAction::BackMain, "MENÚ PRINCIPAL", font);
-        });
-}
-
 fn spawn_pause_menu(parent: &mut ChildBuilder, font: Handle<Font>) {
     parent
         .spawn((
@@ -474,7 +394,7 @@ fn spawn_pause_menu(parent: &mut ChildBuilder, font: Handle<Font>) {
         });
 }
 
-fn spawn_menu_button(
+pub(crate) fn spawn_menu_button(
     parent: &mut ChildBuilder,
     action: UiAction,
     label: &str,
@@ -518,7 +438,7 @@ fn spawn_workout_hud(parent: &mut ChildBuilder, font: Handle<Font>) {
             NodeBundle {
                 style: Style {
                     position_type: PositionType::Absolute,
-                    left: Val::Px(18.0),
+                    right: Val::Px(18.0),
                     top: Val::Px(18.0),
                     width: Val::Px(330.0),
                     padding: UiRect::all(Val::Px(16.0)),
@@ -526,6 +446,7 @@ fn spawn_workout_hud(parent: &mut ChildBuilder, font: Handle<Font>) {
                     ..default()
                 },
                 background_color: Color::srgba(0.015, 0.035, 0.045, 0.90).into(),
+                visibility: Visibility::Hidden,
                 ..default()
             },
         ))
@@ -642,7 +563,7 @@ fn handle_ui_shortcuts(
             }
             UiScreen::Playing => ui.screen = UiScreen::Paused,
             UiScreen::Paused => ui.screen = UiScreen::Playing,
-            UiScreen::CharacterSelect | UiScreen::ExerciseMenu | UiScreen::RoutineLibrary | UiScreen::RoutineCreate | UiScreen::WorkoutHistory => {
+            UiScreen::CharacterSelect | UiScreen::RoutineCreate => {
                 ui.screen = UiScreen::MainMenu
             }
         }
@@ -650,9 +571,6 @@ fn handle_ui_shortcuts(
 
     if keys.just_pressed(KeyCode::Enter) && ui.screen == UiScreen::MainMenu {
         ui.screen = UiScreen::Playing;
-    }
-    if keys.just_pressed(KeyCode::KeyM) && ui.screen == UiScreen::Playing {
-        ui.screen = UiScreen::ExerciseMenu;
     }
     if keys.just_pressed(KeyCode::KeyN)
         && ui.screen == UiScreen::Playing
@@ -697,7 +615,6 @@ fn handle_ui_actions(
         match action {
             UiAction::Start | UiAction::Continue => ui.screen = UiScreen::Playing,
             UiAction::OpenCharacter => ui.screen = UiScreen::CharacterSelect,
-            UiAction::OpenExercises => ui.screen = UiScreen::ExerciseMenu,
             UiAction::Resume => ui.screen = UiScreen::Playing,
             UiAction::BackMain => {
                 clear_active_machine(&mut interaction, &mut character, &mut parts_q);
@@ -749,32 +666,6 @@ fn update_ui_visibility(
         } else {
             Visibility::Hidden
         };
-    }
-}
-
-fn update_exercise_menu_status(
-    ui: Res<GameUiState>,
-    interaction: Res<MachineInteraction>,
-    points_q: Query<&InteractionPoint>,
-    specs_q: Query<&MachineSpec>,
-    mut status_q: Query<&mut Text, With<ExerciseMenuStatus>>,
-) {
-    if ui.screen != UiScreen::ExerciseMenu {
-        return;
-    }
-    let selected = interaction.selected.or(interaction.nearby);
-    let message = selected
-        .and_then(|entity| {
-            let point = points_q.get(entity).ok()?;
-            let spec = specs_q.get(entity).ok()?;
-            Some(format!(
-                "Máquina seleccionada: {}\n{} | Carga: {:.0}-{:.0} kg",
-                point.label, spec.category, spec.load_range_kg.x, spec.load_range_kg.y
-            ))
-        })
-        .unwrap_or_else(|| "Máquina seleccionada: ninguna\nAcércate a una estación".to_string());
-    if let Ok(mut text) = status_q.get_single_mut() {
-        text.sections[0].value = message;
     }
 }
 
